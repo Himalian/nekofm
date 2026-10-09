@@ -10,10 +10,10 @@ export interface KVLike {
 }
 
 export const STORAGE_KEYS = {
-  API_TOKEN: 'nekofm:api_token',
-  NOW_PLAYING: 'nekofm:now_playing',
-  RULES: 'nekofm:rules',
-  HISTORY: 'nekofm:history',
+  API_TOKEN: 'NEKOFM:api_token',
+  NOW_PLAYING: 'NEKOFM:now_playing',
+  RULES: 'NEKOFM:rules',
+  HISTORY: 'NEKOFM:history',
 } as const;
 
 // Module-level in-memory cache for local development and environments without KV bindings

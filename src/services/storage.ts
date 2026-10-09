@@ -91,4 +91,4 @@ export type { ScrobbleRule, ScrobbleHistoryItem, NowPlayingTrack };
 export { generateToken, getApiToken, setApiToken, generateNewApiToken } from './apiToken';
 export { getNowPlaying, setNowPlaying } from './nowPlaying';
 export { getRules, setRules } from './rules';
-export { getHistory, addHistory } from './history';
+export { getHistory, addHistory, addHistoryItems } from './history';

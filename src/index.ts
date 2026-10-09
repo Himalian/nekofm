@@ -15,8 +15,8 @@ app.route('/api/now-playing', nowPlayingRouter);
 app.route('/api/rules', rulesRouter);
 app.route('/api/history', historyRouter);
 
-app.get('/apis/test', (c) => c.text(`Hello from NekoFM API,URL ${c.req.url}`));
+app.get('/api/test', (c) => c.text(`Hello from NekoFM API,URL ${c.req.url}`));
 
-app.get('/apis/get-url',(c) => c.text(new URL(c.req.url).origin))
+app.get('/api/get-url',(c) => c.text(new URL(c.req.url).origin))
 
 export default app;

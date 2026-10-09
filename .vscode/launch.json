@@ -1,0 +1,23 @@
+{
+	"version": "0.2.0",
+	"configurations": [
+		{
+			"name": "Attach to Worker (NekoFM)",
+			"type": "node",
+			"request": "attach",
+			"websocketAddress": "ws://localhost:9229/nekofm",
+			"resolveSourceMapLocations": null,
+			"sourceMaps": true
+		},
+		{
+			"name": "Launch Vite Dev",
+			"type": "node",
+			"request": "launch",
+			"runtimeExecutable": "bun",
+			"runtimeArgs": [
+				"run",
+				"dev"
+			]
+		}
+	]
+}

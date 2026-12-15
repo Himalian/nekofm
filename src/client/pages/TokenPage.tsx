@@ -1,9 +1,31 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AudioLines, RadioTower, RotateCcw } from 'lucide-react';
-import { fetchApiToken, generateApiToken, updateApiToken } from '../services/api';
+import {
+  disconnectLastFm,
+  fetchApiToken,
+  fetchLastFmAuthUrl,
+  fetchLastFmStatus,
+  generateApiToken,
+  updateApiToken,
+  type LastFmStatus,
+} from '../services/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from 'cn';
+
+function getInitialLastFmCallbackError(): string | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('lastfm') !== 'error') {
+    return null;
+  }
+  const reason = params.get('reason');
+  return reason === 'invalid_callback'
+    ? 'Last.fm authorization callback was invalid. Please try again.'
+    : 'Failed to connect Last.fm account. Please try again.';
+}
 
 export default function TokenPage() {
   const [token, setToken] = useState('');
@@ -11,7 +33,9 @@ export default function TokenPage() {
   const [isEditing, setIsEditing] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(getInitialLastFmCallbackError);
+  const [lastFmStatus, setLastFmStatus] = useState<LastFmStatus | null>(null);
+  const [lastFmBusy, setLastFmBusy] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const enteredEditAtRef = useRef<number>(0);
@@ -22,6 +46,24 @@ export default function TokenPage() {
       setToken(loaded);
       setDraftToken(loaded);
     });
+
+    fetchLastFmStatus()
+      .then((status) => {
+        setLastFmStatus(status);
+      })
+      .catch(() => {
+        setLastFmStatus({ configured: false, connected: false });
+      });
+
+    // Clean OAuth callback query params after mount without losing StrictMode initial error state
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('lastfm') || url.searchParams.has('reason')) {
+        url.searchParams.delete('lastfm');
+        url.searchParams.delete('reason');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    }
 
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
@@ -132,6 +174,42 @@ export default function TokenPage() {
     }
   };
 
+  const handleConnectLastFm = async () => {
+    setLastFmBusy(true);
+    try {
+      const authUrl = await fetchLastFmAuthUrl();
+      window.location.assign(authUrl);
+    } catch (error) {
+      showError(error instanceof Error ? error.message : 'Failed to start Last.fm authorization');
+      setLastFmBusy(false);
+    }
+  };
+
+  const handleDisconnectLastFm = async () => {
+    setLastFmBusy(true);
+    try {
+      await disconnectLastFm();
+      const updated = await fetchLastFmStatus();
+      setLastFmStatus(updated);
+    } catch {
+      showError('Failed to disconnect Last.fm account');
+    } finally {
+      setLastFmBusy(false);
+    }
+  };
+
+  const lastFmStatusLabel = !lastFmStatus
+    ? 'Checking...'
+    : !lastFmStatus.configured
+      ? 'Not configured'
+      : lastFmStatus.connected && lastFmStatus.invalid
+        ? lastFmStatus.username
+          ? `Reconnect · ${lastFmStatus.username}`
+          : 'Reconnect required'
+        : lastFmStatus.connected
+          ? `Connected · ${lastFmStatus.username}`
+          : 'Not linked';
+
   const endpointUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}/api/listenbrainz/1/submit-listens`
@@ -232,18 +310,62 @@ export default function TokenPage() {
             <div className="flex items-center gap-4">
               <AudioLines className="size-4 text-muted-foreground" aria-hidden="true" />
               <span className="text-sm font-semibold text-foreground">Last.fm</span>
-              <span className="inline-flex h-5 items-center rounded-sm border border-border bg-secondary px-2 font-mono text-[11px] text-muted-foreground">
-                Not linked
+              <span
+                className={cn(
+                  'inline-flex h-5 items-center rounded-sm border px-2 font-mono text-[11px]',
+                  lastFmStatus?.connected && !lastFmStatus.invalid
+                    ? 'border-emerald-400/50 bg-emerald-400/15 text-emerald-700 dark:text-emerald-300'
+                    : lastFmStatus?.invalid
+                      ? 'border-destructive/40 bg-destructive/10 text-destructive'
+                      : 'border-border bg-secondary text-muted-foreground'
+                )}
+              >
+                {lastFmStatusLabel}
               </span>
             </div>
-            <Button
-              type="button"
-              size="sm"
-              onClick={() => alert('Last.fm OAuth flow integration is ready to be linked.')}
-              className="h-8 px-4"
-            >
-              Connect
-            </Button>
+            <div className="flex items-center gap-2">
+              {lastFmStatus?.connected && !lastFmStatus.invalid ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={lastFmBusy}
+                  onClick={() => void handleDisconnectLastFm()}
+                  className="h-8 px-4"
+                >
+                  Disconnect
+                </Button>
+              ) : (
+                <>
+                  {lastFmStatus?.connected && lastFmStatus.invalid && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={lastFmBusy}
+                      onClick={() => void handleDisconnectLastFm()}
+                      className="h-8 px-4"
+                    >
+                      Disconnect
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={lastFmBusy || !lastFmStatus?.configured}
+                    title={
+                      lastFmStatus && !lastFmStatus.configured
+                        ? 'Configure LASTFM_API_KEY and LASTFM_API_SECRET in Cloudflare Workers Secrets'
+                        : undefined
+                    }
+                    onClick={() => void handleConnectLastFm()}
+                    className="h-8 px-4"
+                  >
+                    {lastFmStatus?.invalid ? 'Reconnect' : 'Connect'}
+                  </Button>
+                </>
+              )}
+            </div>
           </li>
 
           {/* ListenBrainz Row */}

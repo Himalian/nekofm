@@ -56,3 +56,42 @@ export async function fetchHistory(): Promise<ScrobbleHistoryItem[]> {
   const data = (await res.json()) as { history?: ScrobbleHistoryItem[] };
   return data.history ?? [];
 }
+
+export interface LastFmStatus {
+  configured: boolean;
+  connected: boolean;
+  username?: string;
+  connectedAt?: number;
+  invalid?: boolean;
+}
+
+export async function fetchLastFmStatus(): Promise<LastFmStatus> {
+  const res = await fetch('/api/lastfm/status');
+  if (!res.ok) {
+    return { configured: false, connected: false };
+  }
+  const data = (await res.json()) as Partial<LastFmStatus>;
+  return {
+    configured: Boolean(data.configured),
+    connected: Boolean(data.connected),
+    ...(typeof data.username === 'string' ? { username: data.username } : {}),
+    ...(typeof data.connectedAt === 'number' ? { connectedAt: data.connectedAt } : {}),
+    ...(data.invalid ? { invalid: true } : {}),
+  };
+}
+
+export async function fetchLastFmAuthUrl(): Promise<string> {
+  const res = await fetch('/api/lastfm/auth-url');
+  const data = (await res.json().catch(() => ({}))) as { authUrl?: string; error?: string };
+  if (!res.ok || !data.authUrl) {
+    throw new Error(data.error ?? 'Failed to start Last.fm authorization');
+  }
+  return data.authUrl;
+}
+
+export async function disconnectLastFm(): Promise<void> {
+  const res = await fetch('/api/lastfm/session', { method: 'DELETE' });
+  if (!res.ok) {
+    throw new Error('Failed to disconnect Last.fm');
+  }
+}

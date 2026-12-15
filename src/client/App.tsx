@@ -13,8 +13,16 @@ const navItems = [
   // { id: 'rules' as TabType, label: 'Rules', icon: SlidersHorizontal },
 ];
 
+function getInitialTab(): TabType {
+  if (typeof window === 'undefined') {
+    return 'status';
+  }
+  const tab = new URLSearchParams(window.location.search).get('tab');
+  return tab === 'settings' ? 'settings' : 'status';
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabType>('status');
+  const [activeTab, setActiveTab] = useState<TabType>(getInitialTab);
 
   return (
     <div className="flex min-h-screen flex-col bg-background font-sans text-foreground antialiased">

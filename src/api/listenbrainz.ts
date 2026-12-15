@@ -6,6 +6,11 @@ import { setNowPlaying, updateNowPlayingIfMatches } from '../services/nowPlaying
 import { addHistory, addHistoryItems, updateHistoryItem } from '../services/history';
 import { getMetadataFixConfig } from '../services/metadataFixConfig';
 import { resolveTrackMetadata } from '../services/musicBrainz';
+import {
+  forwardNowPlaying,
+  forwardScrobbles,
+  type ForwardScrobbleInput,
+} from '../services/forwardScrobble';
 
 const router = new Hono<{ Bindings: CloudflareBindings }>();
 
@@ -133,9 +138,10 @@ router.post('/1/submit-listens', async (c) => {
 
   const fixConfig = await getMetadataFixConfig(c.env);
 
-  // Handle batch imports without touching Now Playing or making external requests
+  // Handle batch imports without touching Now Playing or blocking on external requests
   if (body.listen_type === 'import') {
     const historyItems: ScrobbleHistoryItem[] = [];
+    const forwardQueue: ForwardScrobbleInput[] = [];
 
     for (const listen of body.payload) {
       const meta = listen.track_metadata;
@@ -155,10 +161,16 @@ router.post('/1/submit-listens', async (c) => {
         status: resolved.modified ? 'modified' : 'forwarded',
         ...(resolved.modified ? { ruleApplied: `metadata-fix:${resolved.source}` } : {}),
       });
+
+      forwardQueue.push({
+        metadata: resolved.metadata,
+        timestampMs: ts,
+      });
     }
 
     if (historyItems.length > 0) {
       await addHistoryItems(c.env, historyItems);
+      runInBackground(c, forwardScrobbles(c.env, forwardQueue));
     }
 
     return c.json({ status: 'ok' });
@@ -204,14 +216,88 @@ router.post('/1/submit-listens', async (c) => {
       updatedAt
     );
     await setNowPlaying(c.env, nowPlayingRecord);
+
+    if (!resolveResult.shouldRetryAsync) {
+      runInBackground(c, forwardNowPlaying(c.env, resolvedMetadata));
+      return c.json({ status: 'ok' });
+    }
+
+    const env = c.env;
+    const listenType = body.listen_type;
+    const retryTask = (async () => {
+      const initialForwardPromise = forwardNowPlaying(env, resolvedMetadata);
+      let retryResult: Awaited<ReturnType<typeof resolveTrackMetadata>> | null = null;
+
+      try {
+        retryResult = await resolveTrackMetadata(env, rawMetadata, fixConfig, {
+          bypassCache: true,
+          totalBudgetMs: ASYNC_RETRY_BUDGET_MS,
+          maxMbRetries: ASYNC_RETRY_MAX_MB_RETRIES,
+        });
+
+        console.log('[metadata-fix:async]', {
+          listenType,
+          input: `${rawMetadata.artist_name} - ${rawMetadata.track_name}`,
+          output: `${retryResult.metadata.artist_name} - ${retryResult.metadata.track_name}`,
+          modified: retryResult.modified,
+          source: retryResult.source,
+          elapsedMs: retryResult.elapsedMs,
+        });
+      } catch {
+        // Background backfill is best-effort and must never crash the isolate
+      } finally {
+        // Ensure the initial update finishes before sending a repaired overwrite
+        await initialForwardPromise;
+      }
+
+      if (!retryResult?.modified) {
+        return;
+      }
+
+      try {
+        const refreshedNowPlaying = buildNowPlayingRecord(
+          retryResult.metadata,
+          listenType,
+          listenedAt,
+          updatedAt
+        );
+        const updated = await updateNowPlayingIfMatches(env, updatedAt, refreshedNowPlaying);
+        if (updated) {
+          await forwardNowPlaying(env, retryResult.metadata);
+        }
+      } catch {
+        // Ignore best-effort backfill errors
+      }
+    })();
+
+    runInBackground(c, retryTask);
+    return c.json({ status: 'ok' });
   }
 
-  let historyItemId: string | null = null;
   if (body.listen_type === 'single') {
-    historyItemId = crypto.randomUUID();
+    const historyItemId = crypto.randomUUID();
     const ts = listenedAt
       ? (listenedAt < 1e11 ? listenedAt * 1000 : listenedAt)
       : updatedAt;
+
+    if (!resolveResult.shouldRetryAsync) {
+      const forwardResult = await forwardScrobbles(c.env, [
+        { metadata: resolvedMetadata, timestampMs: ts },
+      ]);
+
+      const historyItem: ScrobbleHistoryItem = {
+        id: historyItemId,
+        trackName: resolvedMetadata.track_name,
+        artistName: resolvedMetadata.artist_name,
+        releaseName: resolvedMetadata.release_name,
+        timestamp: ts,
+        status: resolveResult.modified ? 'modified' : 'forwarded',
+        ...(resolveResult.modified ? { ruleApplied: `metadata-fix:${resolveResult.source}` } : {}),
+        forwardStatus: forwardResult.status,
+      };
+      await addHistory(c.env, historyItem);
+      return c.json({ status: 'ok' });
+    }
 
     const historyItem: ScrobbleHistoryItem = {
       id: historyItemId,
@@ -221,18 +307,17 @@ router.post('/1/submit-listens', async (c) => {
       timestamp: ts,
       status: resolveResult.modified ? 'modified' : 'forwarded',
       ...(resolveResult.modified ? { ruleApplied: `metadata-fix:${resolveResult.source}` } : {}),
+      forwardStatus: 'pending',
     };
     await addHistory(c.env, historyItem);
-  }
 
-  // If synchronous resolution hit a transient upstream failure (timeout / 503),
-  // schedule an async background retry to warm KV cache and backfill Now Playing / History.
-  if (resolveResult.shouldRetryAsync) {
     const env = c.env;
     const listenType = body.listen_type;
-    const targetHistoryId = historyItemId;
-
     const retryTask = (async () => {
+      let finalMetadata = resolvedMetadata;
+      let retryModified = false;
+      let retrySource: string | undefined;
+
       try {
         const retryResult = await resolveTrackMetadata(env, rawMetadata, fixConfig, {
           bypassCache: true,
@@ -249,29 +334,32 @@ router.post('/1/submit-listens', async (c) => {
           elapsedMs: retryResult.elapsedMs,
         });
 
-        if (!retryResult.modified) {
-          return;
+        if (retryResult.modified) {
+          finalMetadata = retryResult.metadata;
+          retryModified = true;
+          retrySource = retryResult.source;
         }
+      } catch {
+        // Fall back to initial resolved metadata so the scrobble is still forwarded
+      }
 
-        if (listenType === 'playing_now') {
-          const refreshedNowPlaying = buildNowPlayingRecord(
-            retryResult.metadata,
-            listenType,
-            listenedAt,
-            updatedAt
-          );
-          await updateNowPlayingIfMatches(env, updatedAt, refreshedNowPlaying);
-        }
+      try {
+        const forwardResult = await forwardScrobbles(env, [
+          { metadata: finalMetadata, timestampMs: ts },
+        ]);
 
-        if (targetHistoryId) {
-          await updateHistoryItem(env, targetHistoryId, {
-            trackName: retryResult.metadata.track_name,
-            artistName: retryResult.metadata.artist_name,
-            releaseName: retryResult.metadata.release_name,
-            status: 'modified',
-            ruleApplied: `metadata-fix:${retryResult.source}`,
-          });
-        }
+        await updateHistoryItem(env, historyItemId, {
+          ...(retryModified
+            ? {
+                trackName: finalMetadata.track_name,
+                artistName: finalMetadata.artist_name,
+                releaseName: finalMetadata.release_name,
+                status: 'modified',
+                ruleApplied: `metadata-fix:${retrySource}`,
+              }
+            : {}),
+          forwardStatus: forwardResult.status,
+        });
       } catch {
         // Background backfill is best-effort and must never crash the isolate
       }

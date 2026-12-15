@@ -28,3 +28,22 @@ export async function addHistory(env: unknown, item: ScrobbleHistoryItem): Promi
   await addHistoryItems(env, [item]);
 }
 
+/**
+ * Updates an existing history entry in place by ID (used by async metadata backfill).
+ */
+export async function updateHistoryItem(
+  env: unknown,
+  id: string,
+  patch: Partial<Omit<ScrobbleHistoryItem, 'id'>>
+): Promise<boolean> {
+  const list = await getHistory(env);
+  const idx = list.findIndex((entry) => entry.id === id);
+  if (idx === -1) {
+    return false;
+  }
+  const updated = [...list];
+  updated[idx] = { ...updated[idx], ...patch };
+  await setStorageItem(STORAGE_KEYS.HISTORY, updated, env);
+  return true;
+}
+

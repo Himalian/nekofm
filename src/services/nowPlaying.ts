@@ -54,3 +54,20 @@ export async function setNowPlaying(env: unknown, track: NowPlayingTrack): Promi
   const expirationTtl = Math.max(MIN_KV_TTL_SECONDS, Math.ceil(getNowPlayingTtlMs(track) / 1000));
   await setStorageItem(STORAGE_KEYS.NOW_PLAYING, track, env, { expirationTtl });
 }
+
+/**
+ * Updates Now Playing only if the currently stored entry still matches expectedUpdatedAt,
+ * preventing a delayed async backfill from overwriting a newer track.
+ */
+export async function updateNowPlayingIfMatches(
+  env: unknown,
+  expectedUpdatedAt: number,
+  updatedTrack: NowPlayingTrack
+): Promise<boolean> {
+  const current = await getNowPlaying(env);
+  if (!current || current.updatedAt !== expectedUpdatedAt) {
+    return false;
+  }
+  await setNowPlaying(env, updatedTrack);
+  return true;
+}

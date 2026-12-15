@@ -103,6 +103,6 @@ export async function setStorageItem<T>(
 // Re-export domain types and methods for backward compatibility
 export type { ScrobbleRule, ScrobbleHistoryItem, NowPlayingTrack };
 export { generateToken, getApiToken, setApiToken, generateNewApiToken } from './apiToken';
-export { getNowPlaying, setNowPlaying, clearNowPlaying } from './nowPlaying';
+export { getNowPlaying, setNowPlaying, clearNowPlaying, updateNowPlayingIfMatches } from './nowPlaying';
 export { getRules, setRules } from './rules';
-export { getHistory, addHistory, addHistoryItems } from './history';
+export { getHistory, addHistory, addHistoryItems, updateHistoryItem } from './history';

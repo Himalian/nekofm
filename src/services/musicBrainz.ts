@@ -193,6 +193,12 @@ interface FetchJsonOutcome<T> {
 
 // --- Text & utility helpers ---
 
+const REMASTER_SUFFIX_REGEX =
+  /\s*(?:[\(\[]\s*(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?\s*[\)\]]|-\s*(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?$)/gi;
+
+const ALT_VERSION_SUFFIX_REGEX =
+  /(?:[\(\[\-〜~]\s*[^\)\]\-〜~]*\b(?:remix|re-mix|live|instrumental|inst\.?|karaoke|off\s*vocal|acoustic|cover)\b[^\)\]\-〜~]*[\)\]\-〜~]?|\b(?:remix|re-mix|instrumental|karaoke|off\s*vocal)\b|リミックス|オフボーカル|インスト|アレンジ|カバー)/i;
+
 /**
  * Strips parenthesized/bracketed featuring credits from a track or release title.
  */
@@ -203,13 +209,26 @@ export function stripFeat(text: string): string {
 }
 
 /**
+ * Strips streaming remaster suffixes such as "[2026 Remaster]", "(Remastered 2024)", or "- 2026 Remaster".
+ */
+export function stripRemasterSuffix(text: string): string {
+  return text.replace(REMASTER_SUFFIX_REGEX, '').trim();
+}
+
+function hasRemasterSuffix(text: string): boolean {
+  REMASTER_SUFFIX_REGEX.lastIndex = 0;
+  return REMASTER_SUFFIX_REGEX.test(text);
+}
+
+function hasAlternateVersionSuffix(text: string): boolean {
+  return ALT_VERSION_SUFFIX_REGEX.test(text);
+}
+
+/**
  * Strips common streaming release suffixes such as "- Single", "- EP", and "(Remastered)".
  */
 export function stripReleaseSuffix(text: string): string {
-  return text
-    .replace(/\s*-\s*(?:Single|EP)$/i, '')
-    .replace(/\s*[\(\[]\s*(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?\s*[\)\]]/gi, '')
-    .trim();
+  return stripRemasterSuffix(text.replace(/\s*-\s*(?:Single|EP)$/i, '')).trim();
 }
 
 /**
@@ -263,7 +282,7 @@ async function buildTrackCacheKey(
       : 'na';
   const raw = `${normalizeText(primaryArtist)}|${normalizeText(cleanTrack)}|${durationBucket}`;
   const hash = await sha256Hex(raw);
-  return `nekofm:meta_cache:v3:${hash}`;
+  return `nekofm:meta_cache:v4:${hash}`;
 }
 
 function resolveDurationMs(metadata: ListenBrainz.TrackMetadata): number | undefined {
@@ -738,7 +757,11 @@ function pickBestItunesCandidate(
     // For JP romanized tracks (e.g. "akanesasu" -> "あかねさす頃"), titleSim can be 0
     // while canonicalArtist matches strongly (e.g. "ずっと真夜中でいいのに。") and duration matches closely.
     const durationBonus = durationDiff !== null ? Math.max(0, 1 - durationDiff / MAX_DURATION_DIFF_MS) * 0.4 : 0;
-    const score = titleSim * 0.45 + artistSim * 0.45 + durationBonus;
+    // Prefer original studio editions over Remaster/Live/Instrumental variants when the input has no such tag
+    const remasterPenalty = !hasRemasterSuffix(cleanTrack) && hasRemasterSuffix(item.trackName) ? 0.08 : 0;
+    const altVersionPenalty =
+      !hasAlternateVersionSuffix(cleanTrack) && hasAlternateVersionSuffix(item.trackName) ? 0.25 : 0;
+    const score = titleSim * 0.45 + artistSim * 0.45 + durationBonus - remasterPenalty - altVersionPenalty;
 
     const isArtistMatch = artistSim >= 0.6;
     const isTitleOrExactDuration = titleSim >= 0.5 || (durationDiff !== null && durationDiff <= 5000);
@@ -1121,16 +1144,45 @@ function pickBestRelease(releases?: MbRelease[]): MbRelease | null {
   return scored[0] ?? null;
 }
 
-function pickBestRecording(
+export function pickBestRecording(
   recordings: MbRecording[],
-  targetDurationMs: number | undefined
+  targetDurationMs: number | undefined,
+  expectedTrack?: string
 ): MbRecording | null {
-  const qualified = recordings.filter((rec) => (rec.score ?? 100) >= MIN_MB_SCORE);
+  const inputIsAltVersion = expectedTrack ? hasAlternateVersionSuffix(expectedTrack) : false;
+  const inputIsRemaster = expectedTrack ? hasRemasterSuffix(expectedTrack) : false;
+  const normalizedExpected = expectedTrack ? normalizeText(stripRemasterSuffix(stripFeat(expectedTrack))) : null;
+
+  const qualified = recordings.filter((rec) => {
+    if ((rec.score ?? 100) < MIN_MB_SCORE) {
+      return false;
+    }
+    // Never replace a clean studio track with a remix/live/instrumental/cover variant
+    if (expectedTrack && !inputIsAltVersion && hasAlternateVersionSuffix(rec.title)) {
+      return false;
+    }
+    return true;
+  });
+
   if (qualified.length === 0) {
     return null;
   }
 
   const sorted = [...qualified].sort((a, b) => {
+    // Prefer exact normalized title match when an expected track title is known
+    if (normalizedExpected) {
+      const aExact = normalizeText(stripRemasterSuffix(stripFeat(a.title))) === normalizedExpected ? 0 : 1;
+      const bExact = normalizeText(stripRemasterSuffix(stripFeat(b.title))) === normalizedExpected ? 0 : 1;
+      if (aExact !== bExact) return aExact - bExact;
+    }
+
+    // Prefer original non-remaster recording when the input has no remaster suffix
+    if (expectedTrack && !inputIsRemaster) {
+      const aRemaster = hasRemasterSuffix(a.title) ? 1 : 0;
+      const bRemaster = hasRemasterSuffix(b.title) ? 1 : 0;
+      if (aRemaster !== bRemaster) return aRemaster - bRemaster;
+    }
+
     const scoreDiff = (b.score ?? 100) - (a.score ?? 100);
     if (Math.abs(scoreDiff) >= 5) return scoreDiff;
 
@@ -1169,7 +1221,7 @@ function buildFactFromRecording(
   return {
     status: 'resolved',
     source,
-    canonicalTrack: recording.title,
+    canonicalTrack: stripRemasterSuffix(recording.title),
     canonicalArtistFull: artistCredit.full,
     canonicalArtistPrimary: artistCredit.primary,
     canonicalRelease: release?.title ? stripReleaseSuffix(release.title) : undefined,
@@ -1456,7 +1508,11 @@ export async function resolveTrackMetadata(
     const isrcOutcome = await mbTracker.getJson<MbRecordingSearchResponse>(isrcUrl);
     mbTransientError = mbTransientError || isrcOutcome.transientError;
 
-    const best = pickBestRecording(isrcOutcome.data?.recordings ?? [], targetDurationMs);
+    const best = pickBestRecording(
+      isrcOutcome.data?.recordings ?? [],
+      targetDurationMs,
+      itunesJp ? stripFeat(itunesJp.trackName) : cleanTrack
+    );
     if (best) {
       fact = buildFactFromRecording(best, 'musicbrainz-isrc', resolvedIsrc);
     }
@@ -1488,7 +1544,7 @@ export async function resolveTrackMetadata(
     const jpOutcome = await mbTracker.getJson<MbRecordingSearchResponse>(jpUrl);
     mbTransientError = mbTransientError || jpOutcome.transientError;
 
-    const best = pickBestRecording(jpOutcome.data?.recordings ?? [], targetDurationMs);
+    const best = pickBestRecording(jpOutcome.data?.recordings ?? [], targetDurationMs, jpTrack);
     if (best) {
       fact = buildFactFromRecording(best, 'musicbrainz-jp', resolvedIsrc ?? undefined);
     }
@@ -1502,7 +1558,7 @@ export async function resolveTrackMetadata(
       fact = {
         status: mbTransientError ? 'degraded' : 'resolved',
         source: 'itunes-jp',
-        canonicalTrack: stripFeat(itunesJp.trackName),
+        canonicalTrack: stripRemasterSuffix(stripFeat(itunesJp.trackName)),
         canonicalArtistFull: itunesJp.artistName,
         canonicalArtistPrimary: extractPrimaryArtist(itunesJp.artistName),
         canonicalRelease: itunesJp.collectionName,

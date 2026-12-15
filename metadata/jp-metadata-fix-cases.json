@@ -181,6 +181,53 @@
       }
     },
     {
+      "id": "lovely-summer-chan-original",
+      "category": "jp-romanized-prefer-original-over-remaster",
+      "input": {
+        "artist_name": "Lovely Summer Chan",
+        "track_name": "Anata ha tabaco watashi ha syabon",
+        "release_name": "LSC",
+        "duration_ms": 276533
+      },
+      "expected": {
+        "artist_name": "ラブリーサマーちゃん",
+        "track_name": "あなたは煙草 私はシャボン",
+        "release_name": "LSC",
+        "modified": true
+      }
+    },
+    {
+      "id": "lovely-summer-chan-remaster-strip",
+      "category": "jp-strip-remaster-suffix-from-track",
+      "input": {
+        "artist_name": "Lovely Summer Chan",
+        "track_name": "Anata ha Tabaco Watashi ha Syabon [2026 Remaster]",
+        "release_name": "LSC [2026 Remaster]",
+        "duration_ms": 276533
+      },
+      "expected": {
+        "artist_name": "ラブリーサマーちゃん",
+        "track_name": "あなたは煙草 私はシャボン",
+        "release_name": "LSC",
+        "modified": true
+      }
+    },
+    {
+      "id": "giga-reol-drop-pop-candy-no-remix",
+      "category": "jp-prefer-original-over-dash-remix",
+      "input": {
+        "artist_name": "Giga",
+        "track_name": "drop pop candy",
+        "release_name": "No title+",
+        "duration_ms": 224962
+      },
+      "expected": {
+        "artist_name": "Giga",
+        "track_name": "drop pop candy",
+        "modified": false
+      }
+    },
+    {
       "id": "control-taylor-swift-cruel-summer",
       "category": "control-western-non-jp",
       "input": {

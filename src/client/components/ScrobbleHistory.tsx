@@ -1,6 +1,5 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { History, RefreshCw } from 'lucide-react';
-import { Card, CardHeader, CardTitle, CardAction, CardContent } from '@/components/ui/card';
+import { useEffect, useState, useCallback } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from 'cn';
@@ -35,73 +34,76 @@ export default function ScrobbleHistory({ className }: ScrobbleHistoryProps) {
   }, [loadData]);
 
   return (
-    <Card className={className}>
-      <CardHeader>
-        <div className="flex items-center gap-2">
-          <History className="size-4 text-muted-foreground" />
-          <CardTitle>Recent Scrobbles</CardTitle>
-          <Badge variant="secondary">{history.length}</Badge>
-        </div>
+    <section
+      aria-labelledby="recent-scrobbles-heading"
+      className={cn('flex flex-col gap-4', className)}
+    >
+      <div className="flex items-center justify-between">
+        <h2
+          id="recent-scrobbles-heading"
+          className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground"
+        >
+          Recent Scrobbles
+        </h2>
 
-        <CardAction>
-          <Button
-            variant="ghost"
-            size="icon-xs"
-            onClick={handleManualRefresh}
-            disabled={loading}
-            title="Refresh"
-          >
-            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-          </Button>
-        </CardAction>
-      </CardHeader>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          onClick={handleManualRefresh}
+          disabled={loading}
+          aria-label="Refresh recent scrobbles"
+          title="Refresh"
+          className="text-muted-foreground hover:bg-card hover:text-foreground"
+        >
+          <RefreshCw className={cn('size-4', loading && 'animate-spin')} />
+        </Button>
+      </div>
 
-      <CardContent>
-        {history.length > 0 ? (
-          <div className="divide-y divide-border">
-            {history.map((item) => (
-              <div
-                key={item.id}
-                className="flex items-center justify-between py-3 first:pt-0 last:pb-0"
-              >
-                <div className="min-w-0 pr-4">
-                  <div className="truncate font-medium">{item.trackName}</div>
-                  <div className="truncate text-xs text-muted-foreground">
-                    {item.artistName}
-                    {item.releaseName ? ` • ${item.releaseName}` : ''}
-                  </div>
-                </div>
+      {history.length > 0 ? (
+        <ul className="divide-y divide-border">
+          {history.map((item, idx) => (
+            <li
+              key={item.id}
+              className="-mx-2 flex items-center gap-4 rounded-md px-2 py-4 transition-colors hover:bg-card"
+            >
+              <span className="w-6 shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
+                {String(idx + 1).padStart(2, '0')}
+              </span>
 
-                <div className="flex shrink-0 items-center gap-2">
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className="truncate text-sm font-semibold text-foreground">
+                  {item.trackName}
+                </span>
+                <span className="truncate text-xs text-muted-foreground">
+                  {item.artistName}
+                  {item.releaseName ? ` · ${item.releaseName}` : ''}
+                </span>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-3">
+                {item.status !== 'forwarded' && (
                   <Badge
-                    variant={
-                      item.status === 'forwarded'
-                        ? 'outline'
-                        : item.status === 'modified'
-                        ? 'secondary'
-                        : 'destructive'
-                    }
+                    variant={item.status === 'dropped' ? 'destructive' : 'secondary'}
+                    className="h-5 rounded-sm px-2 font-mono text-[11px]"
                   >
                     {item.status}
                   </Badge>
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {new Date(item.timestamp).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
-                </div>
+                )}
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                  {new Date(item.timestamp).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
               </div>
-            ))}
-          </div>
-        ) : (
-          <div className="flex flex-col items-center justify-center py-8 text-center text-muted-foreground">
-            <History className="mb-2 size-8 stroke-1 opacity-50" />
-            <p className="text-sm">No recent scrobbles recorded yet</p>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="border-t border-border py-10 text-center text-sm text-muted-foreground">
+          No recent scrobbles recorded yet
+        </div>
+      )}
+    </section>
   );
 }
-

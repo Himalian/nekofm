@@ -1,34 +1,72 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import { Sliders, Plus, Trash2, ArrowUp, ArrowDown, Play, CheckCircle2, AlertTriangle, ShieldCheck, HelpCircle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { GripVertical, Plus, SlidersHorizontal, Trash2 } from 'lucide-react';
 import type { ScrobbleRule } from '../../types/scrobble_schema';
 import { fetchRules, saveRules } from '../services/api';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { cn } from 'cn';
+
+type RuleScope = ScrobbleRule['field'];
+type RuleAction = 'replace' | 'drop';
+
+/**
+ * Formats a rule's pattern and optional replacement for inline display.
+ */
+function formatRulePattern(rule: ScrobbleRule): string {
+  if (rule.action === 'drop') {
+    return rule.pattern;
+  }
+  const replacement = rule.replaceValue ?? '';
+  return `${rule.pattern} → "${replacement}"`;
+}
+
+/**
+ * Parses an inline rule expression of the form `pattern → "replacement"` or `pattern -> replacement`.
+ */
+function parseRulePattern(raw: string, action: ScrobbleRule['action']): { pattern: string; replaceValue: string } {
+  const trimmed = raw.trim();
+  if (action === 'drop') {
+    return { pattern: trimmed, replaceValue: '' };
+  }
+
+  const arrowMatch = trimmed.match(/^(.*?)\s*(?:→|->)\s*(.*)$/);
+  if (!arrowMatch) {
+    return { pattern: trimmed, replaceValue: '' };
+  }
+
+  const pattern = arrowMatch[1].trim();
+  let replaceValue = arrowMatch[2].trim();
+  if (
+    (replaceValue.startsWith('"') && replaceValue.endsWith('"')) ||
+    (replaceValue.startsWith("'") && replaceValue.endsWith("'"))
+  ) {
+    replaceValue = replaceValue.slice(1, -1);
+  }
+  return { pattern, replaceValue };
+}
 
 export default function RulesPage() {
   const [rules, setRules] = useState<ScrobbleRule[]>([]);
   const [saving, setSaving] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState(false);
 
-  // New Rule Form State
-  const [showAddForm, setShowAddForm] = useState(false);
-  const [newRule, setNewRule] = useState<Partial<ScrobbleRule>>({
-    name: 'Clean Remastered Tags',
-    enabled: true,
-    field: 'track',
-    operator: 'regex',
-    pattern: '\\s*\\((Remastered|Remaster).*?\\)',
-    action: 'replace',
-    replaceValue: '',
-  });
+  // Inline add-rule row state
+  const [showAddRow, setShowAddRow] = useState(false);
+  const [newScope, setNewScope] = useState<RuleScope>('track');
+  const [newAction, setNewAction] = useState<RuleAction>('replace');
+  const [newPatternInput, setNewPatternInput] = useState('');
+  const newPatternRef = useRef<HTMLInputElement | null>(null);
 
-  // Sandbox Test Input
-  const [testTrack, setTestTrack] = useState('Never Gonna Give You Up (2021 Remaster)');
-  const [testArtist, setTestArtist] = useState('Rick Astley');
-  const [testRelease, setTestRelease] = useState('Whenever You Need Somebody');
+  // Inline pattern edit state
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState('');
+  const editInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Drag-and-drop reorder state
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
 
   useEffect(() => {
     fetchRules().then((loaded) => {
       if (loaded.length === 0) {
-        // Initialize default demo rules if empty
         const initialDefaultRules: ScrobbleRule[] = [
           {
             id: 'rule_1',
@@ -52,21 +90,19 @@ export default function RulesPage() {
           },
         ];
         setRules(initialDefaultRules);
-        saveRules(initialDefaultRules);
+        void saveRules(initialDefaultRules);
       } else {
         setRules(loaded);
       }
     });
   }, []);
 
-  const handleSaveRules = async (updated: ScrobbleRule[]) => {
+  const persistRules = async (updated: ScrobbleRule[]) => {
     setRules(updated);
     setSaving(true);
     try {
       await saveRules(updated);
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 2000);
-    } catch (err) {
+    } catch {
       alert('Failed to persist rules to server');
     } finally {
       setSaving(false);
@@ -75,379 +111,337 @@ export default function RulesPage() {
 
   const handleToggleRule = (id: string) => {
     const updated = rules.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r));
-    handleSaveRules(updated);
+    void persistRules(updated);
   };
 
   const handleDeleteRule = (id: string) => {
     const updated = rules.filter((r) => r.id !== id);
-    handleSaveRules(updated);
+    void persistRules(updated);
   };
 
-  const handleMoveRule = (index: number, direction: 'up' | 'down') => {
-    const targetIndex = direction === 'up' ? index - 1 : index + 1;
-    if (targetIndex < 0 || targetIndex >= rules.length) return;
-    const copy = [...rules];
-    const temp = copy[index];
-    copy[index] = copy[targetIndex];
-    copy[targetIndex] = temp;
-    handleSaveRules(copy);
+  const handleToggleAddRow = () => {
+    setShowAddRow((prev) => {
+      const next = !prev;
+      if (next) {
+        requestAnimationFrame(() => newPatternRef.current?.focus());
+      }
+      return next;
+    });
   };
 
   const handleAddRule = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newRule.name || !newRule.pattern) return;
-    const rule: ScrobbleRule = {
-      id: `rule_${Date.now()}`,
-      name: newRule.name || 'Custom Rule',
-      enabled: newRule.enabled ?? true,
-      field: newRule.field || 'track',
-      operator: newRule.operator || 'contains',
-      pattern: newRule.pattern || '',
-      action: newRule.action || 'replace',
-      replaceValue: newRule.replaceValue || '',
-    };
-    handleSaveRules([...rules, rule]);
-    setShowAddForm(false);
-  };
-
-  // Sandbox evaluation engine
-  const evaluatedResult = useMemo(() => {
-    let track = testTrack;
-    let artist = testArtist;
-    let release = testRelease;
-    const appliedRules: string[] = [];
-    let isDropped = false;
-
-    for (const rule of rules) {
-      if (!rule.enabled || isDropped) continue;
-
-      let targetVal = rule.field === 'track' ? track : rule.field === 'artist' ? artist : release;
-      let matched = false;
-
-      try {
-        if (rule.operator === 'contains') {
-          matched = targetVal.includes(rule.pattern);
-        } else if (rule.operator === 'equals') {
-          matched = targetVal.toLowerCase() === rule.pattern.toLowerCase();
-        } else if (rule.operator === 'regex') {
-          const re = new RegExp(rule.pattern, 'gi');
-          matched = re.test(targetVal);
-        }
-      } catch {
-        matched = false;
-      }
-
-      if (matched) {
-        appliedRules.push(rule.name);
-        if (rule.action === 'drop') {
-          isDropped = true;
-          break;
-        } else if (rule.action === 'replace') {
-          try {
-            const re = rule.operator === 'regex' ? new RegExp(rule.pattern, 'gi') : rule.pattern;
-            const res = targetVal.replace(re, rule.replaceValue || '');
-            if (rule.field === 'track') track = res;
-            else if (rule.field === 'artist') artist = res;
-            else release = res;
-          } catch {
-            // invalid regex fallback
-          }
-        }
-      }
+    const { pattern, replaceValue } = parseRulePattern(newPatternInput, newAction);
+    if (!pattern) {
+      newPatternRef.current?.focus();
+      return;
     }
 
-    return {
-      track,
-      artist,
-      release,
-      isDropped,
-      appliedRules,
+    const rule: ScrobbleRule = {
+      id: `rule_${Date.now()}`,
+      name: `${newScope} ${newAction}`,
+      enabled: true,
+      field: newScope,
+      operator: 'regex',
+      pattern,
+      action: newAction,
+      replaceValue,
     };
-  }, [testTrack, testArtist, testRelease, rules]);
+
+    void persistRules([rule, ...rules]);
+    setNewPatternInput('');
+    setShowAddRow(false);
+  };
+
+  const startInlineEdit = (rule: ScrobbleRule) => {
+    setEditingRuleId(rule.id);
+    setEditingDraft(formatRulePattern(rule));
+    requestAnimationFrame(() => {
+      editInputRef.current?.focus();
+      editInputRef.current?.select();
+    });
+  };
+
+  const finishInlineEdit = (rule: ScrobbleRule, commit: boolean) => {
+    setEditingRuleId(null);
+    if (!commit) return;
+
+    const { pattern, replaceValue } = parseRulePattern(editingDraft, rule.action);
+    if (!pattern) return;
+
+    if (pattern === rule.pattern && replaceValue === (rule.replaceValue ?? '')) {
+      return;
+    }
+
+    const updated = rules.map((r) =>
+      r.id === rule.id ? { ...r, pattern, replaceValue } : r
+    );
+    void persistRules(updated);
+  };
+
+  const handleDropRow = (targetIndex: number) => {
+    if (dragIndex === null || dragIndex === targetIndex) {
+      setDragIndex(null);
+      return;
+    }
+    const reordered = [...rules];
+    const [moved] = reordered.splice(dragIndex, 1);
+    reordered.splice(targetIndex, 0, moved);
+    setDragIndex(null);
+    void persistRules(reordered);
+  };
 
   return (
-    <div className="space-y-6">
-      {/* Header and Controls */}
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-        <div className="p-5 border-b border-gray-100 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <Sliders className="w-5 h-5 text-indigo-600" />
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900">Scrobble Edit Rules</h2>
-              <p className="text-xs text-gray-500">
-                Transform or filter incoming metadata before committing to upstream services.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {saveSuccess && (
-              <span className="text-xs text-emerald-600 font-medium inline-flex items-center gap-1">
-                <CheckCircle2 className="w-4 h-4" /> Saved
-              </span>
-            )}
-            <button
-              onClick={() => setShowAddForm(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm transition-colors cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Add Rule
-            </button>
-          </div>
-        </div>
-
-        {/* Add Rule Drawer/Form */}
-        {showAddForm && (
-          <form onSubmit={handleAddRule} className="p-5 bg-indigo-50/40 border-b border-indigo-100 space-y-4">
-            <h3 className="text-sm font-semibold text-indigo-950">Create New Filter Rule</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Rule Name</label>
-                <input
-                  type="text"
-                  required
-                  value={newRule.name || ''}
-                  onChange={(e) => setNewRule({ ...newRule, name: e.target.value })}
-                  className="w-full text-sm px-3 py-1.5 bg-white border border-gray-300 rounded-lg focus:outline-none"
-                  placeholder="e.g. Remove (Remastered)"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Target Field</label>
-                <select
-                  value={newRule.field}
-                  onChange={(e) => setNewRule({ ...newRule, field: e.target.value as any })}
-                  className="w-full text-sm px-3 py-1.5 bg-white border border-gray-300 rounded-lg focus:outline-none"
-                >
-                  <option value="track">Track Title</option>
-                  <option value="artist">Artist Name</option>
-                  <option value="release">Release / Album</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Match Type</label>
-                <select
-                  value={newRule.operator}
-                  onChange={(e) => setNewRule({ ...newRule, operator: e.target.value as any })}
-                  className="w-full text-sm px-3 py-1.5 bg-white border border-gray-300 rounded-lg focus:outline-none"
-                >
-                  <option value="regex">Regular Expression (Regex)</option>
-                  <option value="contains">Contains Substring</option>
-                  <option value="equals">Exact Match</option>
-                </select>
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-gray-700 mb-1">Pattern</label>
-                <input
-                  type="text"
-                  required
-                  value={newRule.pattern || ''}
-                  onChange={(e) => setNewRule({ ...newRule, pattern: e.target.value })}
-                  className="w-full text-sm font-mono px-3 py-1.5 bg-white border border-gray-300 rounded-lg focus:outline-none"
-                  placeholder="e.g. \s*\(Remastered\)"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Action</label>
-                <select
-                  value={newRule.action}
-                  onChange={(e) => setNewRule({ ...newRule, action: e.target.value as any })}
-                  className="w-full text-sm px-3 py-1.5 bg-white border border-gray-300 rounded-lg focus:outline-none"
-                >
-                  <option value="replace">Replace with value</option>
-                  <option value="drop">Drop (Ignore scrobble)</option>
-                </select>
-              </div>
-
-              {newRule.action === 'replace' && (
-                <div className="sm:col-span-3">
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Replace With (Leave blank to remove)</label>
-                  <input
-                    type="text"
-                    value={newRule.replaceValue || ''}
-                    onChange={(e) => setNewRule({ ...newRule, replaceValue: e.target.value })}
-                    className="w-full text-sm font-mono px-3 py-1.5 bg-white border border-gray-300 rounded-lg focus:outline-none"
-                    placeholder="Replacement string"
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowAddForm(false)}
-                className="px-3 py-1.5 text-xs text-gray-600 hover:text-gray-900 border border-gray-300 bg-white rounded-lg cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-sm cursor-pointer"
-              >
-                Save New Rule
-              </button>
-            </div>
-          </form>
-        )}
-
-        {/* Rules List */}
-        <div className="divide-y divide-gray-100">
-          {rules.length > 0 ? (
-            rules.map((rule, idx) => (
-              <div key={rule.id} className="p-4 flex items-center justify-between hover:bg-gray-50/70 transition-colors">
-                <div className="flex items-center gap-3 min-w-0 pr-4">
-                  <input
-                    type="checkbox"
-                    checked={rule.enabled}
-                    onChange={() => handleToggleRule(rule.id)}
-                    className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                  />
-                  <div className="space-y-0.5 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className={`font-semibold text-sm ${rule.enabled ? 'text-gray-900' : 'text-gray-400 line-through'}`}>
-                        {rule.name}
-                      </span>
-                      <span className="text-xs px-2 py-0.5 rounded bg-gray-100 text-gray-600 font-mono">
-                        {rule.field} • {rule.operator}
-                      </span>
-                      <span className="text-xs px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-medium">
-                        {rule.action} {rule.action === 'replace' ? `-> "${rule.replaceValue}"` : ''}
-                      </span>
-                    </div>
-                    <code className="text-xs text-gray-500 font-mono block truncate">
-                      {rule.pattern}
-                    </code>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    onClick={() => handleMoveRule(idx, 'up')}
-                    disabled={idx === 0}
-                    className="p-1 rounded hover:bg-gray-200 disabled:opacity-20 text-gray-500 cursor-pointer"
-                    title="Move Up"
-                  >
-                    <ArrowUp className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => handleMoveRule(idx, 'down')}
-                    disabled={idx === rules.length - 1}
-                    className="p-1 rounded hover:bg-gray-200 disabled:opacity-20 text-gray-500 cursor-pointer"
-                    title="Move Down"
-                  >
-                    <ArrowDown className="w-4 h-4" />
-                  </button>
-                  <button
-                    onClick={() => handleDeleteRule(rule.id)}
-                    className="p-1 rounded hover:bg-rose-100 text-rose-500 cursor-pointer"
-                    title="Delete Rule"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))
-          ) : (
-            <div className="py-12 text-center text-gray-400">
-              <Sliders className="w-10 h-10 mx-auto mb-2 opacity-50" />
-              <p className="text-sm">No rules configured yet</p>
-            </div>
+    <section aria-labelledby="scrobble-rules-heading" className="flex flex-col gap-4">
+      {/* Header Row */}
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2">
+          <SlidersHorizontal className="size-4 text-muted-foreground" aria-hidden="true" />
+          <h2
+            id="scrobble-rules-heading"
+            className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground"
+          >
+            Scrobble Edit Rules
+          </h2>
+          <span
+            role="status"
+            className="inline-flex h-5 items-center justify-center rounded-sm bg-secondary px-2 font-mono text-xs tabular-nums text-muted-foreground"
+          >
+            {rules.length}
+          </span>
+          {saving && (
+            <span className="font-mono text-xs text-muted-foreground">Saving…</span>
           )}
         </div>
+
+        <Button
+          type="button"
+          onClick={handleToggleAddRow}
+          className="h-9 gap-2 px-4"
+        >
+          <Plus className="size-4" aria-hidden="true" />
+          <span>Add Rule</span>
+        </Button>
       </div>
 
-      {/* Interactive Rule Testing Sandbox */}
-      <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-        <div className="p-5 border-b border-gray-100 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <Play className="w-5 h-5 text-indigo-600" />
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900">Live Rule Sandbox (Tester)</h2>
-              <p className="text-xs text-gray-500">
-                Simulate your active rule chain against sample track metadata in real time.
-              </p>
-            </div>
-          </div>
-          <span className="text-xs px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 font-medium">
-            Live Preview
-          </span>
-        </div>
+      {/* Inline Add Rule Row */}
+      {showAddRow && (
+        <form
+          onSubmit={handleAddRule}
+          className="flex flex-wrap items-center gap-2 border-y border-border py-4"
+        >
+          <select
+            aria-label="Rule scope"
+            value={newScope}
+            onChange={(e) => setNewScope(e.target.value as RuleScope)}
+            className="h-9 rounded-md border border-input bg-card px-2.5 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+          >
+            <option value="track">track</option>
+            <option value="artist">artist</option>
+            <option value="release">release</option>
+          </select>
 
-        <div className="p-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Input Panel */}
-          <div className="space-y-3">
-            <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Before (Input Metadata)</h3>
-            <div className="space-y-2">
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Track Name</label>
-                <input
-                  type="text"
-                  value={testTrack}
-                  onChange={(e) => setTestTrack(e.target.value)}
-                  className="w-full text-sm px-3 py-2 border border-gray-300 rounded-lg focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Artist Name</label>
-                <input
-                  type="text"
-                  value={testArtist}
-                  onChange={(e) => setTestArtist(e.target.value)}
-                  className="w-full text-sm px-3 py-2 border border-gray-300 rounded-lg focus:outline-none"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Release Name</label>
-                <input
-                  type="text"
-                  value={testRelease}
-                  onChange={(e) => setTestRelease(e.target.value)}
-                  className="w-full text-sm px-3 py-2 border border-gray-300 rounded-lg focus:outline-none"
-                />
-              </div>
-            </div>
-          </div>
+          <select
+            aria-label="Rule action"
+            value={newAction}
+            onChange={(e) => setNewAction(e.target.value as RuleAction)}
+            className="h-9 rounded-md border border-input bg-card px-2.5 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+          >
+            <option value="replace">replace</option>
+            <option value="drop">drop</option>
+          </select>
 
-          {/* Output Panel */}
-          <div className="space-y-3">
-            <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">After (Transformed Output)</h3>
-            <div className="p-4 rounded-xl border border-gray-200 bg-gray-50/70 space-y-3">
-              {evaluatedResult.isDropped ? (
-                <div className="p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-800 text-sm flex items-center gap-2">
-                  <AlertTriangle className="w-5 h-5 shrink-0" />
-                  <span><strong>Dropped:</strong> This scrobble matched a drop rule and would not be submitted upstream.</span>
-                </div>
-              ) : (
-                <div className="space-y-1.5">
-                  <div className="text-base font-bold text-gray-900">{evaluatedResult.track}</div>
-                  <div className="text-sm font-medium text-gray-700">{evaluatedResult.artist}</div>
-                  <div className="text-xs text-gray-500">{evaluatedResult.release}</div>
-                </div>
-              )}
+          <Input
+            ref={newPatternRef}
+            type="text"
+            value={newPatternInput}
+            onChange={(e) => setNewPatternInput(e.target.value)}
+            placeholder={
+              newAction === 'replace'
+                ? 'Regex pattern → "replacement"'
+                : 'Regex pattern to drop'
+            }
+            className="h-9 min-w-[220px] flex-1 bg-card font-mono text-xs"
+          />
 
-              <div className="pt-3 border-t border-gray-200">
-                <span className="text-xs font-medium text-gray-600 block mb-1">Applied Rules ({evaluatedResult.appliedRules.length}):</span>
-                {evaluatedResult.appliedRules.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {evaluatedResult.appliedRules.map((name, i) => (
-                      <span key={i} className="text-xs px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-medium">
-                        ✓ {name}
+          <Button type="submit" className="h-9 px-4">
+            Save
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              setShowAddRow(false);
+              setNewPatternInput('');
+            }}
+            className="h-9 bg-card px-4 hover:bg-secondary"
+          >
+            Cancel
+          </Button>
+        </form>
+      )}
+
+      {/* Rules Table */}
+      <div className="w-full overflow-x-auto border-t border-border">
+        {rules.length > 0 ? (
+          <table className="w-full border-collapse text-left">
+            <thead>
+              <tr className="border-b border-border text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground">
+                <th scope="col" className="w-8 py-2 pr-1 font-medium">
+                  <span className="sr-only">Order</span>
+                </th>
+                <th scope="col" className="w-16 px-2 py-2 font-medium">
+                  <span className="sr-only">Enabled</span>
+                </th>
+                <th scope="col" className="w-24 px-2 py-2 font-medium">
+                  Scope
+                </th>
+                <th scope="col" className="w-24 px-2 py-2 font-medium">
+                  Action
+                </th>
+                <th scope="col" className="px-2 py-2 font-medium">
+                  Pattern
+                </th>
+                <th scope="col" className="w-12 py-2 pl-1 text-right font-medium">
+                  <span className="sr-only">Delete</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {rules.map((rule, idx) => {
+                const isDrop = rule.action === 'drop';
+                const isEditing = editingRuleId === rule.id;
+
+                return (
+                  <tr
+                    key={rule.id}
+                    draggable
+                    onDragStart={() => setDragIndex(idx)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => handleDropRow(idx)}
+                    onDragEnd={() => setDragIndex(null)}
+                    className={cn(
+                      'transition-colors hover:bg-card',
+                      dragIndex === idx && 'opacity-50'
+                    )}
+                  >
+                    {/* Drag Handle */}
+                    <td className="py-4 pr-1 align-middle">
+                      <span
+                        className="inline-flex cursor-grab items-center text-muted-foreground/50 active:cursor-grabbing"
+                        title="Drag to reorder"
+                        aria-hidden="true"
+                      >
+                        <GripVertical className="size-4" />
                       </span>
-                    ))}
-                  </div>
-                ) : (
-                  <span className="text-xs text-gray-400 italic">No rules matched (Metadata left untouched)</span>
-                )}
-              </div>
-            </div>
+                    </td>
+
+                    {/* Enable Switch */}
+                    <td className="px-2 py-4 align-middle">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={rule.enabled}
+                        aria-label={`Toggle rule ${rule.name || idx + 1}`}
+                        onClick={() => handleToggleRule(rule.id)}
+                        className={cn(
+                          'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                          rule.enabled
+                            ? 'bg-primary'
+                            : 'border border-input bg-secondary'
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            'inline-block size-3.5 rounded-full transition-transform',
+                            rule.enabled
+                              ? 'translate-x-4 bg-primary-foreground'
+                              : 'translate-x-1 bg-muted-foreground'
+                          )}
+                        />
+                      </button>
+                    </td>
+
+                    {/* Scope Badge */}
+                    <td className="px-2 py-4 align-middle">
+                      <span className="inline-flex h-5 items-center whitespace-nowrap rounded-sm border border-border bg-secondary px-2 font-mono text-xs text-muted-foreground">
+                        {rule.field}
+                      </span>
+                    </td>
+
+                    {/* Action Badge */}
+                    <td className="px-2 py-4 align-middle">
+                      <span
+                        className={cn(
+                          'inline-flex h-5 items-center whitespace-nowrap rounded-sm px-2 font-mono text-xs',
+                          isDrop
+                            ? 'bg-destructive/15 text-destructive'
+                            : 'border border-border bg-secondary text-muted-foreground'
+                        )}
+                      >
+                        {rule.action}
+                      </span>
+                    </td>
+
+                    {/* Pattern (double-click to edit) */}
+                    <td className="w-full max-w-0 px-2 py-4 align-middle">
+                      {isEditing ? (
+                        <input
+                          ref={editInputRef}
+                          type="text"
+                          value={editingDraft}
+                          onChange={(e) => setEditingDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              finishInlineEdit(rule, true);
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              finishInlineEdit(rule, false);
+                            }
+                          }}
+                          onBlur={() => finishInlineEdit(rule, true)}
+                          className="h-7 w-full rounded-sm border border-ring bg-background px-2 font-mono text-xs text-foreground focus:outline-none"
+                        />
+                      ) : (
+                        <code
+                          title="Double-click to edit"
+                          onDoubleClick={() => startInlineEdit(rule)}
+                          className={cn(
+                            'block cursor-text truncate font-mono text-xs',
+                            rule.enabled ? 'text-foreground' : 'text-muted-foreground'
+                          )}
+                        >
+                          {formatRulePattern(rule)}
+                        </code>
+                      )}
+                    </td>
+
+                    {/* Delete Button */}
+                    <td className="py-4 pl-1 text-right align-middle">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        onClick={() => handleDeleteRule(rule.id)}
+                        aria-label="Delete rule"
+                        title="Delete rule"
+                        className="text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                      >
+                        <Trash2 className="size-4" aria-hidden="true" />
+                      </Button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        ) : (
+          <div className="py-12 text-center text-sm text-muted-foreground">
+            No rules configured yet
           </div>
-        </div>
+        )}
       </div>
-    </div>
+    </section>
   );
 }

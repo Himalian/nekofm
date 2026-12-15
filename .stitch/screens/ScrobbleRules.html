@@ -1,0 +1,397 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Scrobble Rules — NekoFM</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>document.addEventListener('DOMContentLoaded', () => lucide.createIcons());</script>
+</head>
+<body class="bg-background text-on-background font-body antialiased">
+  <div class="min-h-screen bg-background text-on-background flex flex-col">
+
+    <!-- Top App Header -->
+    <header class="border-b border-border bg-background">
+      <div class="max-w-container-max mx-auto px-gutter-lg h-header-h flex items-center justify-between">
+        <div class="flex items-center gap-gutter-sm">
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="radio" class="lucide lucide-radio w-5 h-5 text-on-background" aria-hidden="true"><path d="M16.247 7.761a6 6 0 0 1 0 8.478"></path><path d="M19.075 4.933a10 10 0 0 1 0 14.134"></path><path d="M4.925 19.067a10 10 0 0 1 0-14.134"></path><path d="M7.753 16.239a6 6 0 0 1 0-8.478"></path><circle cx="12" cy="12" r="2"></circle></svg>
+          <h1 class="font-headline text-headline-lg text-on-background" data-design-text-token="headline-lg">NekoFM</h1>
+        </div>
+        <span class="font-mono text-mono-sm text-on-surface-muted" data-design-text-token="mono-sm">relay v1.4.2</span>
+      </div>
+    </header>
+
+    <!-- Line Tab Navigation -->
+    <nav aria-label="Primary console navigation" class="border-b border-border bg-background">
+      <div class="max-w-container-max mx-auto px-gutter-lg">
+        <div data-component-id="tabs-with-icon" data-component-type="tabs" data-component-variant="with-icon">
+          <div role="tablist" aria-label="NekoFM console sections" class="flex items-center gap-gutter-lg overflow-x-auto">
+            <a href="../current-status/CurrentStatus.html" role="tab" aria-selected="false" tabindex="-1" class="inline-flex items-center gap-gutter-sm py-gutter-md border-b-2 border-transparent text-on-surface-muted hover:text-on-background font-label text-label-md whitespace-nowrap transition-colors duration-state-change">
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="activity" class="lucide lucide-activity w-4 h-4" aria-hidden="true"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"></path></svg>
+              <span data-design-text-token="label-md">Status</span>
+            </a>
+            <a href="../api-tokens/ApiAndTokens.html" role="tab" aria-selected="false" tabindex="-1" class="inline-flex items-center gap-gutter-sm py-gutter-md border-b-2 border-transparent text-on-surface-muted hover:text-on-background font-label text-label-md whitespace-nowrap transition-colors duration-state-change">
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="key-round" class="lucide lucide-key-round w-4 h-4" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></svg>
+              <span data-design-text-token="label-md">Settings</span>
+            </a>
+            <a href="../scrobble-rules/ScrobbleRules.html" role="tab" aria-selected="true" tabindex="0" class="inline-flex items-center gap-gutter-sm py-gutter-md border-b-2 border-primary text-on-background font-label text-label-md whitespace-nowrap transition-colors duration-state-change">
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="sliders-horizontal" class="lucide lucide-sliders-horizontal w-4 h-4" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"></line><line x1="10" x2="3" y1="4" y2="4"></line><line x1="21" x2="12" y1="12" y2="12"></line><line x1="8" x2="3" y1="12" y2="12"></line><line x1="21" x2="16" y1="20" y2="20"></line><line x1="12" x2="3" y1="20" y2="20"></line><line x1="14" x2="14" y1="2" y2="6"></line><line x1="8" x2="8" y1="10" y2="14"></line><line x1="16" x2="16" y1="18" y2="22"></line></svg>
+              <span data-design-text-token="label-md">Rules</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </nav>
+
+    <!-- Flat Single-Layer Main Content -->
+    <main class="flex-1 max-w-container-max w-full mx-auto px-gutter-lg py-gutter-xl flex flex-col gap-gutter-lg">
+
+      <!-- Scrobble Edit Rules Section -->
+      <section aria-labelledby="scrobble-rules-heading" class="flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-sm">
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="sliders-horizontal" class="lucide lucide-sliders-horizontal w-4 h-4 text-on-surface-muted" aria-hidden="true"><line x1="21" x2="14" y1="4" y2="4"></line><line x1="10" x2="3" y1="4" y2="4"></line><line x1="21" x2="12" y1="12" y2="12"></line><line x1="8" x2="3" y1="12" y2="12"></line><line x1="21" x2="16" y1="20" y2="20"></line><line x1="12" x2="3" y1="20" y2="20"></line><line x1="14" x2="14" y1="2" y2="6"></line><line x1="8" x2="8" y1="10" y2="14"></line><line x1="16" x2="16" y1="18" y2="22"></line></svg>
+            <h2 id="scrobble-rules-heading" class="font-label text-label-sm uppercase text-on-surface-muted" data-design-text-token="label-sm">Scrobble Edit Rules</h2>
+            <span id="rule-count-badge" data-component-id="badge-numeric" data-component-type="badge" data-component-variant="numeric" role="status" class="inline-flex items-center justify-center h-5 px-gutter-sm rounded-sm bg-surface-container text-on-surface-muted font-mono text-mono-sm tabular-nums">
+              <span data-design-text-token="mono-sm">4</span>
+            </span>
+          </div>
+
+          <button id="add-rule-btn" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-sm h-9 px-gutter-md rounded-md bg-primary text-on-primary font-label text-label-md transition-colors duration-state-change ease-state-change hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="plus" class="lucide lucide-plus w-4 h-4" aria-hidden="true"><path d="M5 12h14"></path><path d="M12 5v14"></path></svg>
+            <span data-design-text-token="label-md">Add Rule</span>
+          </button>
+        </div>
+
+        <!-- Inline Add Rule Row (collapsed by default) -->
+        <div id="add-rule-row" class="hidden py-gutter-md border-y border-border flex items-center gap-gutter-sm">
+          <select id="new-rule-scope" aria-label="Rule scope" class="h-9 rounded-md bg-surface border border-input-border px-gutter-sm font-mono text-mono-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-ring">
+            <option value="track">track</option>
+            <option value="artist">artist</option>
+            <option value="release">release</option>
+          </select>
+          <select id="new-rule-action" aria-label="Rule action" class="h-9 rounded-md bg-surface border border-input-border px-gutter-sm font-mono text-mono-sm text-on-surface focus:outline-none focus:ring-2 focus:ring-ring">
+            <option value="replace">replace</option>
+            <option value="drop">drop</option>
+          </select>
+          <input id="new-rule-pattern" type="text" placeholder="Regex pattern → replacement" class="h-9 flex-1 rounded-md bg-surface border border-input-border px-gutter-md font-mono text-mono-sm text-on-surface placeholder:text-dim focus:outline-none focus:ring-2 focus:ring-ring">
+          <button id="save-new-rule-btn" data-component-id="button-primary" data-component-type="button" data-component-variant="primary" type="button" class="inline-flex items-center justify-center h-9 px-gutter-md rounded-md bg-primary text-on-primary font-label text-label-md hover:opacity-90 transition-colors duration-state-change">
+            <span data-design-text-token="label-md">Save</span>
+          </button>
+          <button id="cancel-new-rule-btn" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="inline-flex items-center justify-center h-9 px-gutter-md rounded-md bg-surface text-on-surface border border-input-border font-label text-label-md hover:bg-surface-container transition-colors duration-state-change">
+            <span data-design-text-token="label-md">Cancel</span>
+          </button>
+        </div>
+
+        <div class="w-full overflow-x-auto border-t border-border">
+          <table class="w-full border-collapse text-left">
+            <thead>
+              <tr class="border-b border-border text-on-surface-muted font-label text-label-sm">
+                <th scope="col" class="w-8 pr-gutter-xs py-gutter-sm font-medium"><span class="sr-only">Order</span></th>
+                <th scope="col" class="w-20 px-gutter-sm py-gutter-sm font-medium" data-design-text-token="label-sm"><br></th>
+                <th scope="col" class="w-28 px-gutter-sm py-gutter-sm font-medium" data-design-text-token="label-sm">Scope</th>
+                <th scope="col" class="w-28 px-gutter-sm py-gutter-sm font-medium" data-design-text-token="label-sm">Action</th>
+                <th scope="col" class="px-gutter-sm py-gutter-sm font-medium" data-design-text-token="label-sm">Pattern</th>
+                <th scope="col" class="w-12 pl-gutter-xs py-gutter-sm text-right font-medium"><span class="sr-only">Delete</span></th>
+              </tr>
+            </thead>
+            <tbody id="rules-list" class="divide-y divide-border">
+              <!-- Rule 1 -->
+              <tr class="rule-row hover:bg-surface transition-colors duration-state-change">
+                <td class="pr-gutter-xs py-gutter-md align-middle">
+                  <span class="text-dim cursor-grab inline-flex items-center" aria-hidden="true">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="grip-vertical" class="lucide lucide-grip-vertical w-4 h-4"><circle cx="9" cy="12" r="1"></circle><circle cx="9" cy="5" r="1"></circle><circle cx="9" cy="19" r="1"></circle><circle cx="15" cy="12" r="1"></circle><circle cx="15" cy="5" r="1"></circle><circle cx="15" cy="19" r="1"></circle></svg>
+                  </span>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle">
+                  <button type="button" role="switch" aria-checked="true" aria-label="Toggle rule 1" class="rule-switch relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <span class="inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary transition-transform duration-state-change"></span>
+                  </button>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle">
+                  <span data-component-id="badge-neutral" data-component-type="badge" data-component-variant="status" class="inline-flex items-center h-5 px-gutter-sm rounded-sm bg-surface-container text-on-surface-muted border border-border font-mono text-mono-sm whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">track</span>
+                  </span>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle">
+                  <span data-component-id="badge-neutral" data-component-type="badge" data-component-variant="status" class="inline-flex items-center h-5 px-gutter-sm rounded-sm bg-surface-container text-on-surface-muted border border-border font-mono text-mono-sm whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">replace</span>
+                  </span>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle max-w-0 w-full">
+                  <code title="Double-click to edit" class="rule-pattern block font-mono text-mono-sm text-on-surface truncate cursor-text" data-design-text-token="mono-sm">\s*\((?:\d{4}\s+)?Remaster(?:ed)?\)$ → ""</code>
+                </td>
+                <td class="pl-gutter-xs py-gutter-md align-middle text-right">
+                  <button data-component-id="button-icon-destructive" data-component-type="button" data-component-variant="destructive" type="button" aria-label="Delete rule" class="delete-rule-btn inline-flex items-center justify-center h-8 w-8 rounded-md text-on-surface-muted hover:bg-destructive-container hover:text-on-destructive-container transition-colors duration-state-change">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="trash-2" class="lucide lucide-trash-2 w-4 h-4" aria-hidden="true"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path><line x1="10" x2="10" y1="11" y2="17"></line><line x1="14" x2="14" y1="11" y2="17"></line></svg>
+                  </button>
+                </td>
+              </tr>
+
+              <!-- Rule 2 -->
+              <tr class="rule-row hover:bg-surface transition-colors duration-state-change">
+                <td class="pr-gutter-xs py-gutter-md align-middle">
+                  <span class="text-dim cursor-grab inline-flex items-center" aria-hidden="true">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="grip-vertical" class="lucide lucide-grip-vertical w-4 h-4"><circle cx="9" cy="12" r="1"></circle><circle cx="9" cy="5" r="1"></circle><circle cx="9" cy="19" r="1"></circle><circle cx="15" cy="12" r="1"></circle><circle cx="15" cy="5" r="1"></circle><circle cx="15" cy="19" r="1"></circle></svg>
+                  </span>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle">
+                  <button type="button" role="switch" aria-checked="true" aria-label="Toggle rule 2" class="rule-switch relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <span class="inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary transition-transform duration-state-change"></span>
+                  </button>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle">
+                  <span data-component-id="badge-neutral" data-component-type="badge" data-component-variant="status" class="inline-flex items-center h-5 px-gutter-sm rounded-sm bg-surface-container text-on-surface-muted border border-border font-mono text-mono-sm whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">artist</span>
+                  </span>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle">
+                  <span data-component-id="badge-neutral" data-component-type="badge" data-component-variant="status" class="inline-flex items-center h-5 px-gutter-sm rounded-sm bg-surface-container text-on-surface-muted border border-border font-mono text-mono-sm whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">replace</span>
+                  </span>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle max-w-0 w-full">
+                  <code title="Double-click to edit" class="rule-pattern block font-mono text-mono-sm text-on-surface truncate cursor-text" data-design-text-token="mono-sm">\s+(?:feat\.|ft\.)\s+.*$ → ""</code>
+                </td>
+                <td class="pl-gutter-xs py-gutter-md align-middle text-right">
+                  <button data-component-id="button-icon-destructive" data-component-type="button" data-component-variant="destructive" type="button" aria-label="Delete rule" class="delete-rule-btn inline-flex items-center justify-center h-8 w-8 rounded-md text-on-surface-muted hover:bg-destructive-container hover:text-on-destructive-container transition-colors duration-state-change">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="trash-2" class="lucide lucide-trash-2 w-4 h-4" aria-hidden="true"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path><line x1="10" x2="10" y1="11" y2="17"></line><line x1="14" x2="14" y1="11" y2="17"></line></svg>
+                  </button>
+                </td>
+              </tr>
+
+              <!-- Rule 3 -->
+              <tr class="rule-row hover:bg-surface transition-colors duration-state-change">
+                <td class="pr-gutter-xs py-gutter-md align-middle">
+                  <span class="text-dim cursor-grab inline-flex items-center" aria-hidden="true">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="grip-vertical" class="lucide lucide-grip-vertical w-4 h-4"><circle cx="9" cy="12" r="1"></circle><circle cx="9" cy="5" r="1"></circle><circle cx="9" cy="19" r="1"></circle><circle cx="15" cy="12" r="1"></circle><circle cx="15" cy="5" r="1"></circle><circle cx="15" cy="19" r="1"></circle></svg>
+                  </span>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle">
+                  <button type="button" role="switch" aria-checked="true" aria-label="Toggle rule 3" class="rule-switch relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <span class="inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary transition-transform duration-state-change"></span>
+                  </button>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle">
+                  <span data-component-id="badge-neutral" data-component-type="badge" data-component-variant="status" class="inline-flex items-center h-5 px-gutter-sm rounded-sm bg-surface-container text-on-surface-muted border border-border font-mono text-mono-sm whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">release</span>
+                  </span>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle">
+                  <span data-component-id="badge-neutral" data-component-type="badge" data-component-variant="status" class="inline-flex items-center h-5 px-gutter-sm rounded-sm bg-surface-container text-on-surface-muted border border-border font-mono text-mono-sm whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">replace</span>
+                  </span>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle max-w-0 w-full">
+                  <code title="Double-click to edit" class="rule-pattern block font-mono text-mono-sm text-on-surface truncate cursor-text" data-design-text-token="mono-sm">\s*\(Deluxe Edition\)$ → ""</code>
+                </td>
+                <td class="pl-gutter-xs py-gutter-md align-middle text-right">
+                  <button data-component-id="button-icon-destructive" data-component-type="button" data-component-variant="destructive" type="button" aria-label="Delete rule" class="delete-rule-btn inline-flex items-center justify-center h-8 w-8 rounded-md text-on-surface-muted hover:bg-destructive-container hover:text-on-destructive-container transition-colors duration-state-change">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="trash-2" class="lucide lucide-trash-2 w-4 h-4" aria-hidden="true"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path><line x1="10" x2="10" y1="11" y2="17"></line><line x1="14" x2="14" y1="11" y2="17"></line></svg>
+                  </button>
+                </td>
+              </tr>
+
+              <!-- Rule 4 -->
+              <tr class="rule-row hover:bg-surface transition-colors duration-state-change">
+                <td class="pr-gutter-xs py-gutter-md align-middle">
+                  <span class="text-dim cursor-grab inline-flex items-center" aria-hidden="true">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="grip-vertical" class="lucide lucide-grip-vertical w-4 h-4"><circle cx="9" cy="12" r="1"></circle><circle cx="9" cy="5" r="1"></circle><circle cx="9" cy="19" r="1"></circle><circle cx="15" cy="12" r="1"></circle><circle cx="15" cy="5" r="1"></circle><circle cx="15" cy="19" r="1"></circle></svg>
+                  </span>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle">
+                  <button type="button" role="switch" aria-checked="false" aria-label="Toggle rule 4" class="rule-switch relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-surface-container border border-input-border transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    <span class="inline-block h-3.5 w-3.5 translate-x-1 rounded-full bg-on-surface-muted transition-transform duration-state-change"></span>
+                  </button>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle">
+                  <span data-component-id="badge-neutral" data-component-type="badge" data-component-variant="status" class="inline-flex items-center h-5 px-gutter-sm rounded-sm bg-surface-container text-on-surface-muted border border-border font-mono text-mono-sm whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">track</span>
+                  </span>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle">
+                  <span data-component-id="badge-error" data-component-type="badge" data-component-variant="error" class="inline-flex items-center h-5 px-gutter-sm rounded-sm bg-destructive-container text-on-destructive-container font-mono text-mono-sm whitespace-nowrap">
+                    <span data-design-text-token="mono-sm">drop</span>
+                  </span>
+                </td>
+                <td class="px-gutter-sm py-gutter-md align-middle max-w-0 w-full">
+                  <code title="Double-click to edit" class="rule-pattern block font-mono text-mono-sm text-on-surface-muted truncate cursor-text" data-design-text-token="mono-sm">(?i)\(Live at .*?\)$</code>
+                </td>
+                <td class="pl-gutter-xs py-gutter-md align-middle text-right">
+                  <button data-component-id="button-icon-destructive" data-component-type="button" data-component-variant="destructive" type="button" aria-label="Delete rule" class="delete-rule-btn inline-flex items-center justify-center h-8 w-8 rounded-md text-on-surface-muted hover:bg-destructive-container hover:text-on-destructive-container transition-colors duration-state-change">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" data-lucide="trash-2" class="lucide lucide-trash-2 w-4 h-4" aria-hidden="true"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path><line x1="10" x2="10" y1="11" y2="17"></line><line x1="14" x2="14" y1="11" y2="17"></line></svg>
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const rulesList = document.getElementById('rules-list');
+      const countBadge = document.querySelector('#rule-count-badge span');
+      const addRuleBtn = document.getElementById('add-rule-btn');
+      const addRuleRow = document.getElementById('add-rule-row');
+      const newRuleScope = document.getElementById('new-rule-scope');
+      const newRuleAction = document.getElementById('new-rule-action');
+      const newRulePattern = document.getElementById('new-rule-pattern');
+      const saveNewRuleBtn = document.getElementById('save-new-rule-btn');
+      const cancelNewRuleBtn = document.getElementById('cancel-new-rule-btn');
+
+      function updateCount() {
+        if (!rulesList || !countBadge) return;
+        countBadge.textContent = String(rulesList.querySelectorAll('.rule-row').length);
+      }
+
+      function bindRuleRow(row) {
+        const sw = row.querySelector('.rule-switch');
+        const pattern = row.querySelector('.rule-pattern');
+        const delBtn = row.querySelector('.delete-rule-btn');
+
+        if (sw && pattern) {
+          sw.addEventListener('click', () => {
+            const checked = sw.getAttribute('aria-checked') === 'true';
+            const next = !checked;
+            sw.setAttribute('aria-checked', String(next));
+            const thumb = sw.querySelector('span');
+            if (next) {
+              sw.classList.remove('bg-surface-container', 'border', 'border-input-border');
+              sw.classList.add('bg-primary');
+              if (thumb) {
+                thumb.classList.remove('translate-x-1', 'bg-on-surface-muted');
+                thumb.classList.add('translate-x-4', 'bg-on-primary');
+              }
+              pattern.classList.remove('text-on-surface-muted');
+              pattern.classList.add('text-on-surface');
+            } else {
+              sw.classList.remove('bg-primary');
+              sw.classList.add('bg-surface-container', 'border', 'border-input-border');
+              if (thumb) {
+                thumb.classList.remove('translate-x-4', 'bg-on-primary');
+                thumb.classList.add('translate-x-1', 'bg-on-surface-muted');
+              }
+              pattern.classList.remove('text-on-surface');
+              pattern.classList.add('text-on-surface-muted');
+            }
+          });
+        }
+
+        if (pattern) {
+          pattern.addEventListener('dblclick', () => {
+            const original = pattern.textContent;
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.value = original;
+            input.className = 'h-7 w-full rounded-sm bg-background border border-ring px-gutter-sm font-mono text-mono-sm text-on-surface focus:outline-none';
+            pattern.replaceWith(input);
+            input.focus();
+            input.select();
+
+            function commit(save) {
+              const nextVal = save && input.value.trim() ? input.value.trim() : original;
+              pattern.textContent = nextVal;
+              input.replaceWith(pattern);
+            }
+
+            input.addEventListener('keydown', (e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commit(true);
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                commit(false);
+              }
+            });
+            input.addEventListener('blur', () => commit(true));
+          });
+        }
+
+        if (delBtn) {
+          delBtn.addEventListener('click', () => {
+            row.remove();
+            updateCount();
+          });
+        }
+      }
+
+      if (rulesList) {
+        rulesList.querySelectorAll('.rule-row').forEach(bindRuleRow);
+      }
+
+      if (addRuleBtn && addRuleRow) {
+        addRuleBtn.addEventListener('click', () => {
+          addRuleRow.classList.toggle('hidden');
+          if (!addRuleRow.classList.contains('hidden') && newRulePattern) {
+            newRulePattern.focus();
+          }
+        });
+      }
+
+      if (cancelNewRuleBtn && addRuleRow) {
+        cancelNewRuleBtn.addEventListener('click', () => {
+          addRuleRow.classList.add('hidden');
+          if (newRulePattern) newRulePattern.value = '';
+        });
+      }
+
+      if (saveNewRuleBtn && rulesList && newRuleScope && newRuleAction && newRulePattern) {
+        saveNewRuleBtn.addEventListener('click', () => {
+          const val = newRulePattern.value.trim();
+          if (!val) {
+            newRulePattern.focus();
+            return;
+          }
+          const scope = newRuleScope.value;
+          const action = newRuleAction.value;
+          const isDrop = action === 'drop';
+          const tr = document.createElement('tr');
+          tr.className = 'rule-row hover:bg-surface transition-colors duration-state-change';
+          tr.innerHTML = `
+            <td class="pr-gutter-xs py-gutter-md align-middle">
+              <span class="text-dim cursor-grab inline-flex items-center" aria-hidden="true">
+                <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><circle cx="9" cy="12" r="1"></circle><circle cx="9" cy="5" r="1"></circle><circle cx="9" cy="19" r="1"></circle><circle cx="15" cy="12" r="1"></circle><circle cx="15" cy="5" r="1"></circle><circle cx="15" cy="19" r="1"></circle></svg>
+              </span>
+            </td>
+            <td class="px-gutter-sm py-gutter-md align-middle">
+              <button type="button" role="switch" aria-checked="true" aria-label="Toggle rule" class="rule-switch relative inline-flex h-5 w-9 shrink-0 items-center rounded-full bg-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <span class="inline-block h-3.5 w-3.5 translate-x-4 rounded-full bg-on-primary transition-transform duration-state-change"></span>
+              </button>
+            </td>
+            <td class="px-gutter-sm py-gutter-md align-middle">
+              <span class="inline-flex items-center h-5 px-gutter-sm rounded-sm bg-surface-container text-on-surface-muted border border-border font-mono text-mono-sm whitespace-nowrap">
+                <span>${scope}</span>
+              </span>
+            </td>
+            <td class="px-gutter-sm py-gutter-md align-middle">
+              <span class="inline-flex items-center h-5 px-gutter-sm rounded-sm ${isDrop ? 'bg-destructive-container text-on-destructive-container' : 'bg-surface-container text-on-surface-muted border border-border'} font-mono text-mono-sm whitespace-nowrap">
+                <span>${action}</span>
+              </span>
+            </td>
+            <td class="px-gutter-sm py-gutter-md align-middle max-w-0 w-full">
+              <code title="Double-click to edit" class="rule-pattern block font-mono text-mono-sm text-on-surface truncate cursor-text"></code>
+            </td>
+            <td class="pl-gutter-xs py-gutter-md align-middle text-right">
+              <button type="button" aria-label="Delete rule" class="delete-rule-btn inline-flex items-center justify-center h-8 w-8 rounded-md text-on-surface-muted hover:bg-destructive-container hover:text-on-destructive-container transition-colors duration-state-change">
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4" aria-hidden="true"><path d="M3 6h18"></path><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path><line x1="10" x2="10" y1="11" y2="17"></line><line x1="14" x2="14" y1="11" y2="17"></line></svg>
+              </button>
+            </td>
+          `;
+          tr.querySelector('.rule-pattern').textContent = val;
+          rulesList.prepend(tr);
+          bindRuleRow(tr);
+          updateCount();
+          newRulePattern.value = '';
+          addRuleRow.classList.add('hidden');
+        });
+      }
+    })();
+  </script>
+
+
+<iframe data-snapdom-internal aria-hidden="true" style="position: absolute; left: -9999px; top: 0px; width: 0px; height: 0px; border: 0px; visibility: hidden; pointer-events: none;"></iframe><iframe data-snapdom-internal aria-hidden="true" style="position: absolute; left: -9999px; top: 0px; width: 0px; height: 0px; border: 0px; visibility: hidden; pointer-events: none;"></iframe></body></html>

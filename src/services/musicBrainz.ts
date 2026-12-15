@@ -3,6 +3,10 @@ import { kvGetJson, kvPutJson } from './kv';
 import type { MetadataFixConfig } from './metadataFixConfig';
 
 const MB_USER_AGENT = 'NekoFM/0.1 ( https://github.com/Himalian/nekofm )';
+const DEFAULT_HTTP_HEADERS: Record<string, string> = {
+  'User-Agent': MB_USER_AGENT,
+  Accept: 'application/json',
+};
 
 const DEFAULT_PRE_PROBE_TIMEOUT_MS = 2500;
 const DEFAULT_MB_TIMEOUT_MS = 2500;
@@ -157,7 +161,9 @@ interface DeezerTrackDetail {
 }
 
 interface ItunesTrack {
+  wrapperType?: string;
   trackId: number;
+  artistId?: number;
   trackName?: string;
   artistName?: string;
   collectionName?: string;
@@ -166,8 +172,18 @@ interface ItunesTrack {
   trackTimeMillis?: number;
 }
 
+interface ItunesArtist {
+  artistId: number;
+  artistName?: string;
+  primaryGenreName?: string;
+}
+
 interface ItunesSearchResponse {
   results?: ItunesTrack[];
+}
+
+interface ItunesArtistSearchResponse {
+  results?: ItunesArtist[];
 }
 
 interface FetchJsonOutcome<T> {
@@ -247,7 +263,7 @@ async function buildTrackCacheKey(
       : 'na';
   const raw = `${normalizeText(primaryArtist)}|${normalizeText(cleanTrack)}|${durationBucket}`;
   const hash = await sha256Hex(raw);
-  return `nekofm:meta_cache:v2:${hash}`;
+  return `nekofm:meta_cache:v3:${hash}`;
 }
 
 function resolveDurationMs(metadata: ListenBrainz.TrackMetadata): number | undefined {
@@ -294,12 +310,16 @@ async function fetchJsonWithTimeout<T>(
     return { data: null, transientError: true };
   }
 
+  const startedAt = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const res = await fetch(url, {
-      headers,
+      headers: {
+        ...DEFAULT_HTTP_HEADERS,
+        ...headers,
+      },
       signal: controller.signal,
     });
 
@@ -307,12 +327,28 @@ async function fetchJsonWithTimeout<T>(
       return { data: (await res.json()) as T, transientError: false };
     }
 
+    const parsedUrl = new URL(url);
+    console.warn('[metadata-fix:http]', {
+      host: parsedUrl.host,
+      path: parsedUrl.pathname,
+      status: res.status,
+      elapsedMs: Date.now() - startedAt,
+    });
+
     if (res.status === 429 || res.status === 503 || res.status >= 500) {
       return { data: null, transientError: true };
     }
 
     return { data: null, transientError: false };
-  } catch {
+  } catch (error) {
+    const parsedUrl = new URL(url);
+    console.warn('[metadata-fix:http]', {
+      host: parsedUrl.host,
+      path: parsedUrl.pathname,
+      error: error instanceof Error ? error.name : 'fetch_error',
+      elapsedMs: Date.now() - startedAt,
+      timeoutMs,
+    });
     return { data: null, transientError: true };
   } finally {
     clearTimeout(timer);
@@ -601,6 +637,11 @@ function containsJapaneseKana(text?: string): boolean {
   return /[\u3040-\u309F\u30A0-\u30FF]/.test(text);
 }
 
+function containsJapaneseOrKanji(text?: string): boolean {
+  if (!text) return false;
+  return /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]/.test(text);
+}
+
 /**
  * Checks whether an iTunes JP match can be safely treated as a Japanese track
  * without misclassifying Western artists (whose JP store names may be katakana-only)
@@ -624,9 +665,9 @@ function isVerifiedJpItunesMatch(
   ) {
     return true;
   }
-  // If an ASCII input track translated into a kana-containing JP track title (Western tracks
-  // keep English titles on Apple Music JP), treat it as Japanese.
-  if (isAsciiOnly(originalMetadata.track_name) && containsJapaneseKana(match.trackName)) {
+  // If an ASCII input track translated into a kana or kanji JP track title (e.g. "Imperial Girl"
+  // -> "帝国少女"; Western tracks keep English titles on Apple Music JP), treat it as Japanese.
+  if (isAsciiOnly(originalMetadata.track_name) && containsJapaneseOrKanji(match.trackName)) {
     return true;
   }
   return false;
@@ -663,6 +704,20 @@ function pickBestItunesCandidate(
   let best: ItunesJpMatch | null = null;
   let bestScore = -1;
 
+  // Precompute whether every exact-title hit for a kana-containing track points to a single artist
+  // (handles romanized artist names like "Bungeitengoku - 翳りの讃歌" -> "文藝天国 - 翳りの讃歌"
+  // even when US store uses a different English translation like "Blooming Bungei").
+  const inputHasKana = containsJapaneseKana(cleanTrack);
+  const exactTitleArtists = new Set<string>();
+  if (inputHasKana) {
+    for (const item of results) {
+      if (!item.trackName || !item.artistName) continue;
+      if (textSimilarity(cleanTrack, stripFeat(item.trackName)) >= 0.9) {
+        exactTitleArtists.add(normalizeText(extractLeadCollaborator(item.artistName)));
+      }
+    }
+  }
+
   for (const item of results) {
     if (!item.trackName || !item.artistName) continue;
 
@@ -687,9 +742,17 @@ function pickBestItunesCandidate(
 
     const isArtistMatch = artistSim >= 0.6;
     const isTitleOrExactDuration = titleSim >= 0.5 || (durationDiff !== null && durationDiff <= 5000);
+    const isUnambiguousKanaTitleHit =
+      inputHasKana &&
+      titleSim >= 0.9 &&
+      isAsciiOnly(primaryArtist) &&
+      !isAsciiOnly(item.artistName) &&
+      !isNonJpCjkGenre(item.primaryGenreName) &&
+      exactTitleArtists.size === 1;
     const isCrossScriptJpHit =
-      titleSim >= 0.85 &&
-      (isJpExclusiveGenre(item.primaryGenreName) || (durationDiff !== null && durationDiff <= 5000));
+      (titleSim >= 0.85 &&
+        (isJpExclusiveGenre(item.primaryGenreName) || (durationDiff !== null && durationDiff <= 5000))) ||
+      isUnambiguousKanaTitleHit;
 
     if ((isArtistMatch || titleSim >= 0.7) && score > bestScore) {
       bestScore = score;
@@ -706,6 +769,135 @@ function pickBestItunesCandidate(
   }
 
   return best;
+}
+
+/**
+ * Fallback when iTunes song full-text search misses an indie/Vocaloid album track
+ * (e.g. "4o - Teiteishinjae"): resolve the artist ID on iTunes JP, fetch their US & JP
+ * song catalogs in parallel, and align the exact track by Apple trackId.
+ */
+async function lookupTrackViaItunesArtistCatalog(
+  cleanTrack: string,
+  primaryArtist: string,
+  canonicalArtist: string | null,
+  durationMs: number | undefined,
+  timeoutMs: number
+): Promise<ItunesJpMatch | null> {
+  const startedAt = Date.now();
+  if (timeoutMs <= 600) {
+    return null;
+  }
+
+  const artistSearchTerm = canonicalArtist || primaryArtist;
+  const artistUrl = `https://itunes.apple.com/search?${new URLSearchParams({
+    term: artistSearchTerm,
+    country: 'jp',
+    lang: 'ja_jp',
+    entity: 'musicArtist',
+    limit: '5',
+  })}`;
+  const artistOutcome = await fetchJsonWithTimeout<ItunesArtistSearchResponse>(
+    artistUrl,
+    Math.min(timeoutMs, 1200)
+  );
+  const candidates = (artistOutcome.data?.results ?? []).filter((a) => {
+    if (!a.artistId || !a.artistName) return false;
+    const norm = normalizeText(a.artistName);
+    return (
+      norm === normalizeText(primaryArtist) ||
+      (canonicalArtist !== null && norm === normalizeText(canonicalArtist))
+    );
+  });
+
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  // Prefer artists tagged with JP-exclusive genres (disambiguates homonyms like "4o")
+  candidates.sort((a, b) => {
+    const aJp = isJpExclusiveGenre(a.primaryGenreName) ? 0 : 1;
+    const bJp = isJpExclusiveGenre(b.primaryGenreName) ? 0 : 1;
+    return aJp - bJp;
+  });
+
+  const targetArtist = candidates[0];
+  const remaining = timeoutMs - (Date.now() - startedAt);
+  if (remaining <= 350) {
+    return null;
+  }
+
+  const jpCatalogUrl = `https://itunes.apple.com/lookup?${new URLSearchParams({
+    id: String(targetArtist.artistId),
+    entity: 'song',
+    country: 'jp',
+    lang: 'ja_jp',
+    limit: '100',
+  })}`;
+  const usCatalogUrl = `https://itunes.apple.com/lookup?${new URLSearchParams({
+    id: String(targetArtist.artistId),
+    entity: 'song',
+    country: 'us',
+    limit: '100',
+  })}`;
+
+  const [jpCatalog, usCatalog] = await Promise.all([
+    fetchJsonWithTimeout<ItunesSearchResponse>(jpCatalogUrl, remaining),
+    fetchJsonWithTimeout<ItunesSearchResponse>(usCatalogUrl, remaining),
+  ]);
+
+  const jpSongs = (jpCatalog.data?.results ?? []).filter(
+    (item) => item.wrapperType === 'track' && typeof item.trackId === 'number'
+  );
+  const usSongs = (usCatalog.data?.results ?? []).filter(
+    (item) => item.wrapperType === 'track' && typeof item.trackId === 'number'
+  );
+
+  if (jpSongs.length === 0) {
+    return null;
+  }
+
+  const jpById = new Map<number, ItunesTrack>();
+  for (const song of jpSongs) {
+    jpById.set(song.trackId, song);
+  }
+
+  let bestId: number | null = null;
+  let bestSim = -1;
+  for (const usSong of usSongs) {
+    if (!usSong.trackName || !jpById.has(usSong.trackId)) continue;
+    const hasDuration =
+      typeof durationMs === 'number' && typeof usSong.trackTimeMillis === 'number';
+    if (hasDuration && Math.abs(durationMs - usSong.trackTimeMillis!) > MAX_DURATION_DIFF_MS) {
+      continue;
+    }
+
+    const titleSim = textSimilarity(cleanTrack, stripFeat(usSong.trackName));
+    if (titleSim >= 0.75 && titleSim > bestSim) {
+      bestSim = titleSim;
+      bestId = usSong.trackId;
+    }
+  }
+
+  if (bestId === null) {
+    return null;
+  }
+
+  const matchedJp = jpById.get(bestId);
+  if (!matchedJp?.trackName || !matchedJp.artistName) {
+    return null;
+  }
+
+  return {
+    trackName: matchedJp.trackName,
+    artistName: matchedJp.artistName,
+    collectionName: matchedJp.collectionName
+      ? stripReleaseSuffix(matchedJp.collectionName)
+      : undefined,
+    collectionArtistName: matchedJp.collectionArtistName?.trim() || undefined,
+    primaryGenreName: matchedJp.primaryGenreName?.trim() || targetArtist.primaryGenreName?.trim(),
+    durationMs: matchedJp.trackTimeMillis,
+    confident: true,
+  };
 }
 
 async function fetchItunesJp(
@@ -816,56 +1008,67 @@ async function fetchItunesJp(
 
   // Fallback for ASCII-only romanized titles: search US store -> map trackId to JP store
   const remaining = timeoutMs - (Date.now() - startedAt);
-  if (!isAsciiOnly(cleanTrack) || remaining <= 500) {
-    return null;
+  if (isAsciiOnly(cleanTrack) && remaining > 500) {
+    const usUrl = `https://itunes.apple.com/search?${new URLSearchParams({
+      term,
+      country: 'us',
+      entity: 'song',
+      limit: '3',
+    })}`;
+    const usOutcome = await fetchJsonWithTimeout<ItunesSearchResponse>(usUrl, Math.min(remaining, 1200));
+    const usMatch = pickBestItunesCandidate(
+      usOutcome.data?.results ?? [],
+      cleanTrack,
+      primaryArtist,
+      canonicalArtist,
+      durationMs
+    );
+    const usTop = usOutcome.data?.results?.find(
+      (r) => r.trackName === usMatch?.trackName && r.artistName === usMatch?.artistName
+    );
+    if (usTop) {
+      const lookupRemaining = timeoutMs - (Date.now() - startedAt);
+      if (lookupRemaining > 300) {
+        const lookupUrl = `https://itunes.apple.com/lookup?${new URLSearchParams({
+          id: String(usTop.trackId),
+          country: 'jp',
+          lang: 'ja_jp',
+        })}`;
+        const lookupOutcome = await fetchJsonWithTimeout<ItunesSearchResponse>(
+          lookupUrl,
+          lookupRemaining
+        );
+        const jpItem = lookupOutcome.data?.results?.[0];
+        if (jpItem?.trackName && jpItem.artistName) {
+          return {
+            trackName: jpItem.trackName,
+            artistName: jpItem.artistName,
+            collectionName: jpItem.collectionName
+              ? stripReleaseSuffix(jpItem.collectionName)
+              : undefined,
+            collectionArtistName: jpItem.collectionArtistName?.trim() || undefined,
+            primaryGenreName: jpItem.primaryGenreName?.trim() || undefined,
+            durationMs: jpItem.trackTimeMillis,
+            confident: true,
+          };
+        }
+      }
+    }
   }
 
-  const usUrl = `https://itunes.apple.com/search?${new URLSearchParams({
-    term,
-    country: 'us',
-    entity: 'song',
-    limit: '3',
-  })}`;
-  const usOutcome = await fetchJsonWithTimeout<ItunesSearchResponse>(usUrl, Math.min(remaining, 1200));
-  const usMatch = pickBestItunesCandidate(
-    usOutcome.data?.results ?? [],
-    cleanTrack,
-    primaryArtist,
-    canonicalArtist,
-    durationMs
-  );
-  const usTop = usOutcome.data?.results?.find(
-    (r) => r.trackName === usMatch?.trackName && r.artistName === usMatch?.artistName
-  );
-  if (!usTop) {
-    return null;
+  // Final fallback: lookup artist catalog when song search index misses the track
+  const catalogRemaining = timeoutMs - (Date.now() - startedAt);
+  if (catalogRemaining > 600) {
+    return lookupTrackViaItunesArtistCatalog(
+      cleanTrack,
+      primaryArtist,
+      canonicalArtist,
+      durationMs,
+      catalogRemaining
+    );
   }
 
-  const lookupRemaining = timeoutMs - (Date.now() - startedAt);
-  if (lookupRemaining <= 300) {
-    return null;
-  }
-
-  const lookupUrl = `https://itunes.apple.com/lookup?${new URLSearchParams({
-    id: String(usTop.trackId),
-    country: 'jp',
-    lang: 'ja_jp',
-  })}`;
-  const lookupOutcome = await fetchJsonWithTimeout<ItunesSearchResponse>(lookupUrl, lookupRemaining);
-  const jpItem = lookupOutcome.data?.results?.[0];
-  if (!jpItem?.trackName || !jpItem.artistName) {
-    return null;
-  }
-
-  return {
-    trackName: jpItem.trackName,
-    artistName: jpItem.artistName,
-    collectionName: jpItem.collectionName ? stripReleaseSuffix(jpItem.collectionName) : undefined,
-    collectionArtistName: jpItem.collectionArtistName?.trim() || undefined,
-    primaryGenreName: jpItem.primaryGenreName?.trim() || undefined,
-    durationMs: jpItem.trackTimeMillis,
-    confident: true,
-  };
+  return null;
 }
 
 // --- Step 3: MusicBrainz Recording Verification ---
@@ -1214,10 +1417,16 @@ export async function resolveTrackMetadata(
 
   // 3. Parallel pre-probes: Deezer ISRC + iTunes JP (reuse prefetched iTunes JP if already fetched)
   const incomingIsrc = metadata.additional_info?.isrc?.trim() || null;
+  const envRecord = env && typeof env === 'object' ? (env as Record<string, unknown>) : undefined;
+  const deezerFlag =
+    typeof envRecord?.ENABLE_DEEZER_PROBE === 'string'
+      ? envRecord.ENABLE_DEEZER_PROBE.trim().toLowerCase()
+      : '';
+  const deezerDisabled = deezerFlag === 'false' || deezerFlag === '0';
   const remainingProbeTimeout = Math.min(DEFAULT_PRE_PROBE_TIMEOUT_MS, Math.max(500, mbTracker.remainingMs() - 800));
 
   const [deezerIsrc, itunesJp] = await Promise.all([
-    incomingIsrc
+    incomingIsrc || deezerDisabled
       ? Promise.resolve(incomingIsrc)
       : fetchDeezerIsrc(cleanTrack, primaryArtist, durationMs, remainingProbeTimeout),
     prefetchedItunesJp
@@ -1259,8 +1468,15 @@ export async function resolveTrackMetadata(
       ? extractLeadCollaborator(itunesJp.artistName) || itunesJp.collectionArtistName || primaryArtist
       : effectiveArtistProfile.canonicalName ?? primaryArtist;
 
+    // Only constrain by artistProfile.arid when it does not conflict with the iTunes JP artist
+    // (avoids homonymous artist mismatches such as "Minami" -> "Minami Yoshida" vs "美波").
+    const aridMatchesItunes =
+      !itunesJp ||
+      !effectiveArtistProfile.canonicalName ||
+      normalizeText(effectiveArtistProfile.canonicalName) === normalizeText(jpArtist);
+
     const query =
-      effectiveArtistProfile.isJp && effectiveArtistProfile.arid
+      effectiveArtistProfile.isJp && effectiveArtistProfile.arid && aridMatchesItunes
         ? `arid:${effectiveArtistProfile.arid} AND recording:"${escapeLuceneQuery(jpTrack)}"`
         : `recording:"${escapeLuceneQuery(jpTrack)}" AND artist:"${escapeLuceneQuery(jpArtist)}"`;
 

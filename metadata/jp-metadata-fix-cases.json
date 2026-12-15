@@ -1,0 +1,212 @@
+{
+  "description": "Observed real-world metadata auto-fix regression cases (JP romanized/translated tracks plus Western/Chinese non-JP controls).",
+  "cases": [
+    {
+      "id": "kasasagi-moon",
+      "category": "jp-translated-title-and-artist",
+      "input": {
+        "artist_name": "Kasasagi",
+        "track_name": "I Want You to Tell Me the Moon Is Beautiful!",
+        "release_name": "I Want You to Tell Me the Moon Is Beautiful!"
+      },
+      "expected": {
+        "artist_name": "カササギ",
+        "track_name": "月が綺麗ねと言われたい!",
+        "modified": true
+      }
+    },
+    {
+      "id": "balloon-hananikaze",
+      "category": "jp-romanized-title-and-artist",
+      "input": {
+        "artist_name": "Balloon",
+        "track_name": "Hananikaze",
+        "release_name": "Hananikaze"
+      },
+      "expected": {
+        "artist_name": "バルーン",
+        "track_name": "花に風",
+        "modified": true
+      }
+    },
+    {
+      "id": "hachioji-p-violence-trigger",
+      "category": "jp-ost-kana-track-ascii-artist",
+      "input": {
+        "artist_name": "Hachioji P",
+        "track_name": "バイオレンストリガー",
+        "release_name": "「#コンパス 戦闘摂理解析システム」オリジナルサウンドトラック Vol.02"
+      },
+      "expected": {
+        "artist_name": "八王子P",
+        "track_name": "バイオレンストリガー",
+        "modified": true
+      }
+    },
+    {
+      "id": "r-sound-design-knot",
+      "category": "jp-feat-strip",
+      "input": {
+        "artist_name": "R Sound Design",
+        "track_name": "knot (feat. Hatsune Miku)",
+        "release_name": "knot (feat. Hatsune Miku)"
+      },
+      "expected": {
+        "artist_name": "R Sound Design",
+        "track_name": "knot",
+        "modified": true
+      }
+    },
+    {
+      "id": "kairiki-bear-batten",
+      "category": "jp-symbol-title",
+      "input": {
+        "artist_name": "Kairiki Bear",
+        "track_name": "Batten",
+        "release_name": "Venomer"
+      },
+      "expected": {
+        "artist_name": "かいりきベア",
+        "track_name": "×",
+        "release_name": "ベノマ",
+        "modified": true
+      }
+    },
+    {
+      "id": "4o-teiteishinjae",
+      "category": "jp-indie-album-track-missing-from-search-index",
+      "input": {
+        "artist_name": "4o",
+        "track_name": "Teiteishinjae",
+        "release_name": "Tadano Best"
+      },
+      "expected": {
+        "artist_name": "4o",
+        "track_name": "ていていしんじゃえ",
+        "release_name": "ただのベスト",
+        "modified": true
+      }
+    },
+    {
+      "id": "study-with-miku-imperial-girl",
+      "category": "jp-kanji-only-title-electronic-genre",
+      "input": {
+        "artist_name": "STUDY WITH MIKU",
+        "track_name": "Imperial Girl (STUDY WITH MIKU ver.)",
+        "release_name": "STUDY WITH MIKU - part3 -"
+      },
+      "expected": {
+        "artist_name": "STUDY WITH MIKU",
+        "track_name": "帝国少女 - STUDY WITH MIKU ver. -",
+        "modified": true
+      }
+    },
+    {
+      "id": "minami-drop",
+      "category": "jp-homonymous-artist",
+      "input": {
+        "artist_name": "Minami",
+        "track_name": "DROP",
+        "release_name": "DROP"
+      },
+      "expected": {
+        "artist_name": "美波",
+        "track_name": "DROP",
+        "modified": true
+      }
+    },
+    {
+      "id": "bungeitengoku-kageri-no-sanka",
+      "category": "jp-kana-track-romanized-artist-different-us-name",
+      "input": {
+        "artist_name": "Bungeitengoku",
+        "track_name": "翳りの讃歌"
+      },
+      "expected": {
+        "artist_name": "文藝天国",
+        "track_name": "翳りの讃歌",
+        "modified": true
+      }
+    },
+    {
+      "id": "zutomayo-glass-to-rum-raisin",
+      "category": "jp-romanized-track-known-artist",
+      "input": {
+        "artist_name": "ZUTOMAYO",
+        "track_name": "Glass to Rum Raisin"
+      },
+      "expected": {
+        "artist_name": "ずっと真夜中でいいのに。",
+        "track_name": "グラスとラムレーズン",
+        "modified": true
+      }
+    },
+    {
+      "id": "zutomayo-seigi",
+      "category": "jp-romanized-track-known-artist",
+      "input": {
+        "artist_name": "ZUTOMAYO",
+        "track_name": "Seigi"
+      },
+      "expected": {
+        "artist_name": "ずっと真夜中でいいのに。",
+        "track_name": "正義",
+        "modified": true
+      }
+    },
+    {
+      "id": "isekaijoucho-isekai-no-housekitan",
+      "category": "jp-kana-track-romanized-artist",
+      "input": {
+        "artist_name": "Isekaijoucho",
+        "track_name": "ヰ世界の宝石譚"
+      },
+      "expected": {
+        "artist_name": "ヰ世界情緒",
+        "track_name": "ヰ世界の宝石譚",
+        "modified": true
+      }
+    },
+    {
+      "id": "rim-love-me-own-me",
+      "category": "jp-translated-track-known-artist",
+      "input": {
+        "artist_name": "RIM",
+        "track_name": "Love Me, Own Me"
+      },
+      "expected": {
+        "artist_name": "理芽",
+        "track_name": "ふかいです!",
+        "modified": true
+      }
+    },
+    {
+      "id": "control-taylor-swift-cruel-summer",
+      "category": "control-western-non-jp",
+      "input": {
+        "artist_name": "Taylor Swift",
+        "track_name": "Cruel Summer",
+        "release_name": "Lover"
+      },
+      "expected": {
+        "artist_name": "Taylor Swift",
+        "track_name": "Cruel Summer",
+        "modified": false
+      }
+    },
+    {
+      "id": "control-jay-chou-mojito",
+      "category": "control-chinese-non-jp",
+      "input": {
+        "artist_name": "Jay Chou",
+        "track_name": "Mojito",
+        "release_name": "Mojito"
+      },
+      "expected": {
+        "artist_name": "Jay Chou",
+        "track_name": "Mojito",
+        "modified": false
+      }
+    }
+  ]
+}

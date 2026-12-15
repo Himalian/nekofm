@@ -12,12 +12,12 @@ export async function getHistory(env?: unknown): Promise<ScrobbleHistoryItem[]> 
 }
 
 /**
- * Appends multiple scrobble items to history, preserving all historical items.
+ * Appends multiple scrobble items to history, keeping entries sorted newest-first.
  */
 export async function addHistoryItems(env: unknown, items: ScrobbleHistoryItem[]): Promise<void> {
   if (items.length === 0) return;
   const list = await getHistory(env);
-  const updated = [...items, ...list];
+  const updated = [...items, ...list].sort((a, b) => b.timestamp - a.timestamp);
   await setStorageItem(STORAGE_KEYS.HISTORY, updated, env);
 }
 

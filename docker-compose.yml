@@ -22,16 +22,3 @@ services:
       NO_PROXY: "${NO_PROXY:-localhost,127.0.0.1,nekofm}"
     volumes:
       - "${DATA_DIR:-./data}:/data"
-
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    container_name: nekofm-cloudflared
-    restart: unless-stopped
-    profiles:
-      - tunnel
-    depends_on:
-      nekofm:
-        condition: service_healthy
-    command: tunnel --no-autoupdate --protocol ${CLOUDFLARED_PROTOCOL:-http2} run
-    environment:
-      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in .env when COMPOSE_PROFILES=tunnel is enabled}"

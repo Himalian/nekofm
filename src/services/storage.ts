@@ -5,7 +5,7 @@ import type { ScrobbleRule, ScrobbleHistoryItem, NowPlayingTrack } from '../type
  */
 export interface KVLike {
   get(key: string): Promise<string | null>;
-  put(key: string, value: string): Promise<void>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
   delete?(key: string): Promise<void>;
 }
 
@@ -46,10 +46,19 @@ export async function getRawItem(key: string, env?: unknown): Promise<string | n
 /**
  * Stores a raw string value to KV or fallback in-memory cache.
  */
-export async function setRawItem(key: string, value: string, env?: unknown): Promise<void> {
+export async function setRawItem(
+  key: string,
+  value: string,
+  env?: unknown,
+  options?: { expirationTtl?: number }
+): Promise<void> {
   const kv = getKV(env);
   if (kv) {
-    await kv.put(key, value);
+    if (options?.expirationTtl !== undefined) {
+      await kv.put(key, value, { expirationTtl: options.expirationTtl });
+    } else {
+      await kv.put(key, value);
+    }
   } else {
     memoryStore.set(key, value);
   }
@@ -82,13 +91,18 @@ export async function getStorageItem<T>(key: string, env?: unknown): Promise<T |
 /**
  * Serializes and stores a JSON object to storage.
  */
-export async function setStorageItem<T>(key: string, value: T, env?: unknown): Promise<void> {
-  await setRawItem(key, JSON.stringify(value), env);
+export async function setStorageItem<T>(
+  key: string,
+  value: T,
+  env?: unknown,
+  options?: { expirationTtl?: number }
+): Promise<void> {
+  await setRawItem(key, JSON.stringify(value), env, options);
 }
 
 // Re-export domain types and methods for backward compatibility
 export type { ScrobbleRule, ScrobbleHistoryItem, NowPlayingTrack };
 export { generateToken, getApiToken, setApiToken, generateNewApiToken } from './apiToken';
-export { getNowPlaying, setNowPlaying } from './nowPlaying';
+export { getNowPlaying, setNowPlaying, clearNowPlaying } from './nowPlaying';
 export { getRules, setRules } from './rules';
 export { getHistory, addHistory, addHistoryItems } from './history';

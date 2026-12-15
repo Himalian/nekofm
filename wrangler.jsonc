@@ -12,5 +12,8 @@
       "binding": "NEKOFM_KV",
       "id": "cde5964a45a14d3aa111f59d0121be0b"
     }
-  ]
+  ],
+  "observability": {
+    "enabled": true
+  }
 }

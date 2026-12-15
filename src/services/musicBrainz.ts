@@ -161,6 +161,8 @@ interface ItunesTrack {
   trackName?: string;
   artistName?: string;
   collectionName?: string;
+  collectionArtistName?: string;
+  primaryGenreName?: string;
   trackTimeMillis?: number;
 }
 
@@ -563,10 +565,39 @@ async function fetchDeezerIsrc(
   return isrc && isrc.length > 0 ? isrc : null;
 }
 
+const JP_EXCLUSIVE_GENRES = new Set([
+  'j-pop',
+  'j-rock',
+  'anime',
+  'アニメ',
+  'kayokyoku',
+  '歌謡曲',
+  'enka',
+  '演歌',
+]);
+
+function isJpExclusiveGenre(genre?: string): boolean {
+  if (!genre) return false;
+  return JP_EXCLUSIVE_GENRES.has(genre.trim().toLowerCase());
+}
+
+/**
+ * Extracts the lead collaborator from multi-artist strings (e.g. "廻花 & 花譜" -> "廻花")
+ * for secondary artist lookup and MusicBrainz recording queries.
+ */
+function extractLeadCollaborator(artist: string): string {
+  const primary = extractPrimaryArtist(artist);
+  return primary
+    .split(/\s*(?:&|,|×|\bwith\b)\s*/i)[0]
+    ?.trim() || primary;
+}
+
 interface ItunesJpMatch {
   trackName: string;
   artistName: string;
   collectionName?: string;
+  collectionArtistName?: string;
+  primaryGenreName?: string;
   durationMs?: number;
   confident: boolean;
 }
@@ -605,6 +636,9 @@ function pickBestItunesCandidate(
 
     const isArtistMatch = artistSim >= 0.6;
     const isTitleOrExactDuration = titleSim >= 0.5 || (durationDiff !== null && durationDiff <= 5000);
+    const isCrossScriptJpHit =
+      titleSim >= 0.85 &&
+      (isJpExclusiveGenre(item.primaryGenreName) || (durationDiff !== null && durationDiff <= 5000));
 
     if ((isArtistMatch || titleSim >= 0.7) && score > bestScore) {
       bestScore = score;
@@ -612,8 +646,10 @@ function pickBestItunesCandidate(
         trackName: item.trackName,
         artistName: item.artistName,
         collectionName: item.collectionName ? stripReleaseSuffix(item.collectionName) : undefined,
+        collectionArtistName: item.collectionArtistName?.trim() || undefined,
+        primaryGenreName: item.primaryGenreName?.trim() || undefined,
         durationMs: item.trackTimeMillis,
-        confident: isArtistMatch && (isTitleOrExactDuration || results.length === 1),
+        confident: (isArtistMatch && (isTitleOrExactDuration || results.length === 1)) || isCrossScriptJpHit,
       };
     }
   }
@@ -698,6 +734,8 @@ async function fetchItunesJp(
     trackName: jpItem.trackName,
     artistName: jpItem.artistName,
     collectionName: jpItem.collectionName ? stripReleaseSuffix(jpItem.collectionName) : undefined,
+    collectionArtistName: jpItem.collectionArtistName?.trim() || undefined,
+    primaryGenreName: jpItem.primaryGenreName?.trim() || undefined,
     durationMs: jpItem.trackTimeMillis,
     confident: true,
   };
@@ -950,9 +988,10 @@ export async function resolveTrackMetadata(
   const totalBudgetMs = options.totalBudgetMs ?? DEFAULT_TOTAL_BUDGET_MS;
   const mbTracker = new MbRequestTracker(startedAt, totalBudgetMs, options.maxMbRetries ?? 0);
 
-  // 2. JP Artist Gate (strictly via MusicBrainz Artist country/area)
+  // 2. JP Artist Gate (strictly via MusicBrainz Artist country/area,
+  //    with iTunes JP secondary verification only when country is unknown/null)
   const artistMbidHint = metadata.additional_info?.artist_mbids?.[0];
-  const { profile: artistProfile } = await resolveArtistProfile(
+  const { profile: initialArtistProfile } = await resolveArtistProfile(
     env,
     primaryArtist,
     artistMbidHint,
@@ -960,41 +999,106 @@ export async function resolveTrackMetadata(
     options
   );
 
+  let effectiveArtistProfile = initialArtistProfile;
+  let prefetchedItunesJp: ItunesJpMatch | null = null;
+  const preProbeTimeout = Math.min(DEFAULT_PRE_PROBE_TIMEOUT_MS, Math.max(500, mbTracker.remainingMs() - 800));
+
   if (config.jpArtistOnly) {
-    if (artistProfile.status === 'transient_error') {
+    if (effectiveArtistProfile.status === 'transient_error') {
       return {
         metadata,
         modified: false,
         source: 'none',
         fromCache: false,
         shouldRetryAsync: true,
-        artistProfile,
+        artistProfile: effectiveArtistProfile,
         elapsedMs: Date.now() - startedAt,
       };
     }
 
-    if (!artistProfile.isJp) {
-      return {
-        metadata,
-        modified: false,
-        source: 'skipped-non-jp',
-        fromCache: false,
-        shouldRetryAsync: false,
-        artistProfile,
-        elapsedMs: Date.now() - startedAt,
-      };
+    if (!effectiveArtistProfile.isJp) {
+      // Explicit non-JP country (e.g. CN, US, GB, KR): hard skip with zero extra external calls
+      if (effectiveArtistProfile.country !== null) {
+        return {
+          metadata,
+          modified: false,
+          source: 'skipped-non-jp',
+          fromCache: false,
+          shouldRetryAsync: false,
+          artistProfile: effectiveArtistProfile,
+          elapsedMs: Date.now() - startedAt,
+        };
+      }
+
+      // Unknown country (e.g. missing English alias on MusicBrainz like KAIKA -> 廻花):
+      // run secondary verification via iTunes JP
+      prefetchedItunesJp = await fetchItunesJp(
+        cleanTrack,
+        primaryArtist,
+        effectiveArtistProfile.canonicalName,
+        durationMs,
+        preProbeTimeout
+      );
+
+      let verifiedJpBySecondary = false;
+      if (prefetchedItunesJp?.confident) {
+        if (isJpExclusiveGenre(prefetchedItunesJp.primaryGenreName)) {
+          verifiedJpBySecondary = true;
+        }
+
+        // If iTunes JP resolved a different artist name (e.g. 廻花), check its MB profile when budget allows
+        const leadArtist =
+          prefetchedItunesJp.collectionArtistName || extractLeadCollaborator(prefetchedItunesJp.artistName);
+        if (
+          leadArtist &&
+          normalizeText(leadArtist) !== normalizeText(primaryArtist) &&
+          mbTracker.remainingMs() > 600
+        ) {
+          const { profile: secondaryProfile } = await resolveArtistProfile(
+            env,
+            leadArtist,
+            undefined,
+            mbTracker,
+            options
+          );
+          if (secondaryProfile.isJp) {
+            effectiveArtistProfile = secondaryProfile;
+            verifiedJpBySecondary = true;
+          }
+        }
+      }
+
+      if (!verifiedJpBySecondary) {
+        return {
+          metadata,
+          modified: false,
+          source: 'skipped-non-jp',
+          fromCache: false,
+          shouldRetryAsync: false,
+          artistProfile: effectiveArtistProfile,
+          elapsedMs: Date.now() - startedAt,
+        };
+      }
     }
   }
 
-  // 3. Parallel pre-probes: Deezer ISRC + iTunes JP
-  const preProbeTimeout = Math.min(DEFAULT_PRE_PROBE_TIMEOUT_MS, Math.max(500, mbTracker.remainingMs() - 800));
+  // 3. Parallel pre-probes: Deezer ISRC + iTunes JP (reuse prefetched iTunes JP if already fetched)
   const incomingIsrc = metadata.additional_info?.isrc?.trim() || null;
+  const remainingProbeTimeout = Math.min(DEFAULT_PRE_PROBE_TIMEOUT_MS, Math.max(500, mbTracker.remainingMs() - 800));
 
   const [deezerIsrc, itunesJp] = await Promise.all([
     incomingIsrc
       ? Promise.resolve(incomingIsrc)
-      : fetchDeezerIsrc(cleanTrack, primaryArtist, durationMs, preProbeTimeout),
-    fetchItunesJp(cleanTrack, primaryArtist, artistProfile.canonicalName, durationMs, preProbeTimeout),
+      : fetchDeezerIsrc(cleanTrack, primaryArtist, durationMs, remainingProbeTimeout),
+    prefetchedItunesJp
+      ? Promise.resolve(prefetchedItunesJp)
+      : fetchItunesJp(
+          cleanTrack,
+          primaryArtist,
+          effectiveArtistProfile.canonicalName,
+          durationMs,
+          remainingProbeTimeout
+        ),
   ]);
 
   const resolvedIsrc = incomingIsrc ?? deezerIsrc;
@@ -1021,11 +1125,14 @@ export async function resolveTrackMetadata(
 
   if (!fact && mbTracker.remainingMs() > 400) {
     const jpTrack = itunesJp ? stripFeat(itunesJp.trackName) : cleanTrack;
-    const jpArtist = itunesJp?.artistName ?? artistProfile.canonicalName ?? primaryArtist;
+    const jpArtist = itunesJp
+      ? itunesJp.collectionArtistName || extractLeadCollaborator(itunesJp.artistName)
+      : effectiveArtistProfile.canonicalName ?? primaryArtist;
 
-    const query = artistProfile.arid
-      ? `arid:${artistProfile.arid} AND recording:"${escapeLuceneQuery(jpTrack)}"`
-      : `recording:"${escapeLuceneQuery(jpTrack)}" AND artist:"${escapeLuceneQuery(jpArtist)}"`;
+    const query =
+      effectiveArtistProfile.isJp && effectiveArtistProfile.arid
+        ? `arid:${effectiveArtistProfile.arid} AND recording:"${escapeLuceneQuery(jpTrack)}"`
+        : `recording:"${escapeLuceneQuery(jpTrack)}" AND artist:"${escapeLuceneQuery(jpArtist)}"`;
 
     const jpUrl = `https://musicbrainz.org/ws/2/recording/?${new URLSearchParams({
       query,
@@ -1066,7 +1173,7 @@ export async function resolveTrackMetadata(
         source: 'none',
         fromCache: false,
         shouldRetryAsync: true,
-        artistProfile,
+        artistProfile: effectiveArtistProfile,
         elapsedMs: Date.now() - startedAt,
       };
     } else {
@@ -1095,7 +1202,7 @@ export async function resolveTrackMetadata(
     source: fact.source,
     fromCache: false,
     shouldRetryAsync,
-    artistProfile,
+    artistProfile: effectiveArtistProfile,
     elapsedMs: Date.now() - startedAt,
   };
 }

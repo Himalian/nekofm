@@ -6,9 +6,7 @@ WORKDIR /app
 COPY package.json bun.lock .npmrc ./
 RUN bun install --frozen-lockfile
 
-COPY index.html tsconfig.json vite.config.ts components.json ./
-COPY public ./public
-COPY src ./src
+COPY . .
 
 ENV NEKOFM_STANDALONE=true
 RUN bun run build:client && bun run build:server

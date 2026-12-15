@@ -1,0 +1,1101 @@
+import type { ListenBrainz } from '../types/listenbrainz';
+import { kvGetJson, kvPutJson } from './kv';
+import type { MetadataFixConfig } from './metadataFixConfig';
+
+const MB_USER_AGENT = 'NekoFM/0.1 ( https://github.com/Himalian/nekofm )';
+
+const DEFAULT_PRE_PROBE_TIMEOUT_MS = 2500;
+const DEFAULT_MB_TIMEOUT_MS = 2500;
+const DEFAULT_TOTAL_BUDGET_MS = 4000;
+const MB_MIN_INTERVAL_MS = 1050;
+
+const TTL_RESOLVED_SECONDS = 30 * 24 * 60 * 60; // 30 days
+const TTL_NOT_FOUND_SECONDS = 24 * 60 * 60; // 24 hours
+const TTL_TRANSIENT_SECONDS = 10 * 60; // 10 minutes
+
+const MAX_DURATION_DIFF_MS = 15_000;
+const MIN_MB_SCORE = 85;
+
+export type MetadataFixSource =
+  | 'off'
+  | 'cache'
+  | 'cache-miss-only'
+  | 'skipped-non-jp'
+  | 'musicbrainz-isrc'
+  | 'musicbrainz-jp'
+  | 'itunes-jp'
+  | 'none';
+
+export interface ArtistProfile {
+  arid: string | null;
+  canonicalName: string | null;
+  country: string | null;
+  isJp: boolean;
+  status: 'resolved' | 'not_found' | 'transient_error';
+  updatedAt: number;
+}
+
+export interface CachedTrackFact {
+  status: 'resolved' | 'degraded' | 'not_found';
+  source: Exclude<MetadataFixSource, 'off' | 'cache' | 'cache-miss-only' | 'skipped-non-jp'>;
+  canonicalTrack?: string;
+  canonicalArtistFull?: string;
+  canonicalArtistPrimary?: string;
+  canonicalRelease?: string;
+  recordingMbid?: string;
+  releaseMbid?: string;
+  releaseGroupMbid?: string;
+  artistMbids?: string[];
+  isrc?: string;
+  durationMs?: number;
+  updatedAt: number;
+}
+
+export interface ResolveTrackOptions {
+  /** Skip writing results to KV cache (useful for /test endpoint). */
+  dryRun?: boolean;
+  /** Ignore existing KV cache entries and force fresh external lookups. */
+  bypassCache?: boolean;
+  /** Only check KV cache; never perform external HTTP requests (used for import batches). */
+  cacheOnly?: boolean;
+  /** Overall latency budget in ms before bailing out gracefully. */
+  totalBudgetMs?: number;
+  /** Max retries for transient 503/429 responses (higher for async background retries). */
+  maxMbRetries?: number;
+}
+
+export interface ResolveTrackResult {
+  metadata: ListenBrainz.TrackMetadata;
+  modified: boolean;
+  source: MetadataFixSource;
+  fromCache: boolean;
+  shouldRetryAsync: boolean;
+  artistProfile: ArtistProfile | null;
+  elapsedMs: number;
+}
+
+// --- External API response shapes ---
+
+interface MbArtistArea {
+  name?: string;
+  'iso-3166-1-codes'?: string[];
+}
+
+interface MbArtistAlias {
+  name?: string;
+  locale?: string | null;
+  primary?: boolean | null;
+}
+
+interface MbArtist {
+  id: string;
+  score?: number;
+  name: string;
+  country?: string;
+  area?: MbArtistArea;
+  aliases?: MbArtistAlias[];
+}
+
+interface MbArtistSearchResponse {
+  artists?: MbArtist[];
+}
+
+interface MbArtistCredit {
+  name?: string;
+  joinphrase?: string;
+  artist?: {
+    id?: string;
+    name?: string;
+  };
+}
+
+interface MbRelease {
+  id?: string;
+  title?: string;
+  status?: string;
+  date?: string;
+  country?: string;
+  'release-group'?: {
+    id?: string;
+    title?: string;
+    'primary-type'?: string;
+  };
+}
+
+interface MbRecording {
+  id: string;
+  score?: number;
+  title: string;
+  length?: number;
+  'artist-credit'?: MbArtistCredit[];
+  releases?: MbRelease[];
+  isrcs?: string[];
+}
+
+interface MbRecordingSearchResponse {
+  count?: number;
+  recordings?: MbRecording[];
+}
+
+interface DeezerSearchTrack {
+  id: number;
+  title: string;
+  duration?: number;
+  artist?: { name?: string };
+  album?: { title?: string };
+}
+
+interface DeezerSearchResponse {
+  data?: DeezerSearchTrack[];
+}
+
+interface DeezerTrackDetail {
+  id: number;
+  title?: string;
+  isrc?: string;
+  duration?: number;
+}
+
+interface ItunesTrack {
+  trackId: number;
+  trackName?: string;
+  artistName?: string;
+  collectionName?: string;
+  trackTimeMillis?: number;
+}
+
+interface ItunesSearchResponse {
+  results?: ItunesTrack[];
+}
+
+interface FetchJsonOutcome<T> {
+  data: T | null;
+  transientError: boolean;
+}
+
+// --- Text & utility helpers ---
+
+/**
+ * Strips parenthesized/bracketed featuring credits from a track or release title.
+ */
+export function stripFeat(text: string): string {
+  return text
+    .replace(/\s*[\(\[]\s*(?:feat\.|ft\.|featuring)[^\)\]]*[\)\]]/gi, '')
+    .trim();
+}
+
+/**
+ * Strips common streaming release suffixes such as "- Single", "- EP", and "(Remastered)".
+ */
+export function stripReleaseSuffix(text: string): string {
+  return text
+    .replace(/\s*-\s*(?:Single|EP)$/i, '')
+    .replace(/\s*[\(\[]\s*(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?\s*[\)\]]/gi, '')
+    .trim();
+}
+
+/**
+ * Extracts the primary artist name by removing featuring suffixes.
+ */
+export function extractPrimaryArtist(artist: string): string {
+  const withoutParens = stripFeat(artist);
+  return withoutParens
+    .replace(/\s+(?:feat\.|ft\.|featuring)\s+.+$/i, '')
+    .trim();
+}
+
+/**
+ * Escapes Lucene special characters before embedding text in a MusicBrainz query.
+ */
+export function escapeLuceneQuery(text: string): string {
+  return text.replace(/([+\-&|!(){}[\]^"~*?:\\/])/g, '\\$1');
+}
+
+function normalizeText(text: string): string {
+  return text.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function isAsciiOnly(text: string): boolean {
+  return /^[\x20-\x7E]+$/.test(text);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const data = new TextEncoder().encode(input);
+  const digest = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function buildArtistCacheKey(primaryArtist: string): Promise<string> {
+  const hash = await sha256Hex(normalizeText(primaryArtist));
+  return `nekofm:artist_profile:v2:${hash}`;
+}
+
+async function buildTrackCacheKey(
+  primaryArtist: string,
+  cleanTrack: string,
+  durationMs?: number
+): Promise<string> {
+  const durationBucket =
+    typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0
+      ? String(Math.round(durationMs / 10_000))
+      : 'na';
+  const raw = `${normalizeText(primaryArtist)}|${normalizeText(cleanTrack)}|${durationBucket}`;
+  const hash = await sha256Hex(raw);
+  return `nekofm:meta_cache:${hash}`;
+}
+
+function resolveDurationMs(metadata: ListenBrainz.TrackMetadata): number | undefined {
+  const info = metadata.additional_info;
+  if (typeof info?.duration_ms === 'number' && Number.isFinite(info.duration_ms) && info.duration_ms > 0) {
+    return info.duration_ms;
+  }
+  if (typeof info?.duration === 'number' && Number.isFinite(info.duration) && info.duration > 0) {
+    return info.duration * 1000;
+  }
+  return undefined;
+}
+
+/**
+ * Computes a lightweight token/substring overlap score in [0, 1] between two strings.
+ */
+function textSimilarity(a: string, b: string): number {
+  const na = normalizeText(a);
+  const nb = normalizeText(b);
+  if (!na || !nb) return 0;
+  if (na === nb) return 1;
+  if (na.includes(nb) || nb.includes(na)) {
+    return Math.min(na.length, nb.length) / Math.max(na.length, nb.length);
+  }
+  const tokensA = new Set(na.split(/[^a-z0-9\p{L}]+/u).filter(Boolean));
+  const tokensB = new Set(nb.split(/[^a-z0-9\p{L}]+/u).filter(Boolean));
+  if (tokensA.size === 0 || tokensB.size === 0) return 0;
+  let overlap = 0;
+  for (const t of tokensA) {
+    if (tokensB.has(t)) overlap++;
+  }
+  return overlap / Math.max(tokensA.size, tokensB.size);
+}
+
+/**
+ * Fetches JSON with an AbortController timeout, flagging 429/503/timeout as transient errors.
+ */
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  timeoutMs: number,
+  headers?: Record<string, string>
+): Promise<FetchJsonOutcome<T>> {
+  if (timeoutMs <= 100) {
+    return { data: null, transientError: true };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(url, {
+      headers,
+      signal: controller.signal,
+    });
+
+    if (res.ok) {
+      return { data: (await res.json()) as T, transientError: false };
+    }
+
+    if (res.status === 429 || res.status === 503 || res.status >= 500) {
+      return { data: null, transientError: true };
+    }
+
+    return { data: null, transientError: false };
+  } catch {
+    return { data: null, transientError: true };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// --- MusicBrainz rate-limited client helper ---
+
+class MbRequestTracker {
+  private lastRequestAt = 0;
+  private readonly deadlineAt: number;
+  private readonly maxRetries: number;
+
+  constructor(startedAt: number, totalBudgetMs: number, maxRetries: number) {
+    this.deadlineAt = startedAt + totalBudgetMs;
+    this.maxRetries = maxRetries;
+  }
+
+  remainingMs(): number {
+    return Math.max(0, this.deadlineAt - Date.now());
+  }
+
+  async getJson<T>(url: string): Promise<FetchJsonOutcome<T>> {
+    const headers = {
+      'User-Agent': MB_USER_AGENT,
+      Accept: 'application/json',
+    };
+
+    let lastOutcome: FetchJsonOutcome<T> = { data: null, transientError: true };
+
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      if (this.lastRequestAt > 0) {
+        const sinceLast = Date.now() - this.lastRequestAt;
+        const waitMs = Math.max(0, MB_MIN_INTERVAL_MS - sinceLast);
+        if (waitMs > 0) {
+          if (waitMs + 400 > this.remainingMs()) {
+            return { data: null, transientError: true };
+          }
+          await sleep(waitMs);
+        }
+      }
+
+      const timeoutMs = Math.min(DEFAULT_MB_TIMEOUT_MS, this.remainingMs());
+      if (timeoutMs <= 200) {
+        return { data: null, transientError: true };
+      }
+
+      this.lastRequestAt = Date.now();
+      lastOutcome = await fetchJsonWithTimeout<T>(url, timeoutMs, headers);
+
+      if (!lastOutcome.transientError) {
+        return lastOutcome;
+      }
+
+      if (attempt < this.maxRetries) {
+        const backoffMs = 1200 * (attempt + 1);
+        if (backoffMs + 500 > this.remainingMs()) {
+          return lastOutcome;
+        }
+        await sleep(backoffMs);
+      }
+    }
+
+    return lastOutcome;
+  }
+}
+
+// --- Step 1: JP Artist Profile Gate ---
+
+function isArtistJpByMb(artist: MbArtist): boolean {
+  if (artist.country?.toUpperCase() === 'JP') {
+    return true;
+  }
+  const isoCodes = artist.area?.['iso-3166-1-codes'];
+  if (Array.isArray(isoCodes) && isoCodes.some((c) => c.toUpperCase() === 'JP')) {
+    return true;
+  }
+  if (artist.area?.name?.toLowerCase() === 'japan') {
+    return true;
+  }
+  return false;
+}
+
+function selectBestMbArtist(artists: MbArtist[], queryArtist: string): MbArtist | null {
+  const normalizedQuery = normalizeText(queryArtist);
+  const exactMatches = artists.filter((candidate) => {
+    if (normalizeText(candidate.name) === normalizedQuery) {
+      return true;
+    }
+    const aliases = candidate.aliases ?? [];
+    return aliases.some((alias) => alias.name && normalizeText(alias.name) === normalizedQuery);
+  });
+
+  if (exactMatches.length > 0) {
+    // Disambiguate homonymous artists (e.g. "RIM" -> BE rapper vs JP artist 理芽):
+    // prefer a JP candidate here; downstream track lookup still verifies the song belongs to them.
+    const jpExact = exactMatches.find((candidate) => isArtistJpByMb(candidate));
+    return jpExact ?? exactMatches[0];
+  }
+
+  const jpHighScore = artists.find(
+    (candidate) => isArtistJpByMb(candidate) && (candidate.score ?? 0) >= MIN_MB_SCORE
+  );
+  if (jpHighScore) {
+    return jpHighScore;
+  }
+
+  const top = artists[0];
+  if (top && (top.score ?? 0) >= MIN_MB_SCORE) {
+    return top;
+  }
+  return null;
+}
+
+async function resolveArtistProfile(
+  env: unknown,
+  primaryArtist: string,
+  artistMbidHint: string | undefined,
+  mbTracker: MbRequestTracker,
+  options: ResolveTrackOptions
+): Promise<{ profile: ArtistProfile; fromCache: boolean }> {
+  const cacheKey = await buildArtistCacheKey(primaryArtist);
+
+  if (!options.bypassCache) {
+    const cached = await kvGetJson<ArtistProfile>(env, cacheKey);
+    if (cached) {
+      return { profile: cached, fromCache: true };
+    }
+  }
+
+  let matchedArtist: MbArtist | null = null;
+  let transientError = false;
+
+  if (artistMbidHint) {
+    const url = `https://musicbrainz.org/ws/2/artist/${encodeURIComponent(artistMbidHint)}?fmt=json`;
+    const outcome = await mbTracker.getJson<MbArtist>(url);
+    matchedArtist = outcome.data;
+    transientError = outcome.transientError;
+  }
+
+  if (!matchedArtist && !transientError) {
+    const escaped = escapeLuceneQuery(primaryArtist);
+    const url = `https://musicbrainz.org/ws/2/artist/?${new URLSearchParams({
+      query: `artist:"${escaped}" OR alias:"${escaped}"`,
+      limit: '10',
+      fmt: 'json',
+    })}`;
+    const outcome = await mbTracker.getJson<MbArtistSearchResponse>(url);
+    transientError = outcome.transientError;
+    if (outcome.data?.artists?.length) {
+      matchedArtist = selectBestMbArtist(outcome.data.artists, primaryArtist);
+    }
+  }
+
+  let profile: ArtistProfile;
+  let ttlSeconds: number;
+
+  if (matchedArtist) {
+    profile = {
+      arid: matchedArtist.id,
+      canonicalName: matchedArtist.name,
+      country: matchedArtist.country ?? matchedArtist.area?.['iso-3166-1-codes']?.[0] ?? null,
+      isJp: isArtistJpByMb(matchedArtist),
+      status: 'resolved',
+      updatedAt: Date.now(),
+    };
+    ttlSeconds = TTL_RESOLVED_SECONDS;
+  } else if (transientError) {
+    profile = {
+      arid: null,
+      canonicalName: null,
+      country: null,
+      isJp: false,
+      status: 'transient_error',
+      updatedAt: Date.now(),
+    };
+    ttlSeconds = TTL_TRANSIENT_SECONDS;
+  } else {
+    profile = {
+      arid: null,
+      canonicalName: null,
+      country: null,
+      isJp: false,
+      status: 'not_found',
+      updatedAt: Date.now(),
+    };
+    ttlSeconds = TTL_NOT_FOUND_SECONDS;
+  }
+
+  if (!options.dryRun && profile.status !== 'transient_error') {
+    await kvPutJson(env, cacheKey, profile, ttlSeconds);
+  }
+
+  return { profile, fromCache: false };
+}
+
+// --- Step 2: Pre-Probes (Deezer ISRC + iTunes JP) ---
+
+async function fetchDeezerIsrc(
+  cleanTrack: string,
+  primaryArtist: string,
+  durationMs: number | undefined,
+  timeoutMs: number
+): Promise<string | null> {
+  const startedAt = Date.now();
+  const searchUrl = `https://api.deezer.com/search?${new URLSearchParams({
+    q: `${cleanTrack} ${primaryArtist}`,
+    limit: '5',
+  })}`;
+
+  const searchOutcome = await fetchJsonWithTimeout<DeezerSearchResponse>(searchUrl, timeoutMs);
+  const candidates = searchOutcome.data?.data ?? [];
+  if (candidates.length === 0) {
+    return null;
+  }
+
+  let best: DeezerSearchTrack | null = null;
+  let bestScore = -1;
+
+  for (const item of candidates) {
+    const titleSim = textSimilarity(cleanTrack, stripFeat(item.title));
+    const artistSim = item.artist?.name ? textSimilarity(primaryArtist, item.artist.name) : 0;
+    const itemDurationMs = typeof item.duration === 'number' ? item.duration * 1000 : undefined;
+
+    if (durationMs && itemDurationMs && Math.abs(durationMs - itemDurationMs) > MAX_DURATION_DIFF_MS) {
+      continue;
+    }
+
+    const combined = titleSim * 0.6 + artistSim * 0.4;
+    if (combined >= 0.45 && combined > bestScore) {
+      bestScore = combined;
+      best = item;
+    }
+  }
+
+  if (!best) {
+    return null;
+  }
+
+  const remaining = timeoutMs - (Date.now() - startedAt);
+  if (remaining <= 200) {
+    return null;
+  }
+
+  const detailOutcome = await fetchJsonWithTimeout<DeezerTrackDetail>(
+    `https://api.deezer.com/track/${best.id}`,
+    remaining
+  );
+  const isrc = detailOutcome.data?.isrc?.trim();
+  return isrc && isrc.length > 0 ? isrc : null;
+}
+
+interface ItunesJpMatch {
+  trackName: string;
+  artistName: string;
+  collectionName?: string;
+  durationMs?: number;
+  confident: boolean;
+}
+
+function pickBestItunesCandidate(
+  results: ItunesTrack[],
+  cleanTrack: string,
+  primaryArtist: string,
+  canonicalArtist: string | null,
+  durationMs: number | undefined
+): ItunesJpMatch | null {
+  let best: ItunesJpMatch | null = null;
+  let bestScore = -1;
+
+  for (const item of results) {
+    if (!item.trackName || !item.artistName) continue;
+
+    const itemCleanTrack = stripFeat(item.trackName);
+    const titleSim = textSimilarity(cleanTrack, itemCleanTrack);
+    const artistSim = Math.max(
+      textSimilarity(primaryArtist, item.artistName),
+      canonicalArtist ? textSimilarity(canonicalArtist, item.artistName) : 0
+    );
+
+    const hasDuration = typeof durationMs === 'number' && typeof item.trackTimeMillis === 'number';
+    const durationDiff = hasDuration ? Math.abs(durationMs - item.trackTimeMillis!) : null;
+
+    if (durationDiff !== null && durationDiff > MAX_DURATION_DIFF_MS) {
+      continue;
+    }
+
+    // For JP romanized tracks (e.g. "akanesasu" -> "あかねさす頃"), titleSim can be 0
+    // while canonicalArtist matches strongly (e.g. "ずっと真夜中でいいのに。") and duration matches closely.
+    const durationBonus = durationDiff !== null ? Math.max(0, 1 - durationDiff / MAX_DURATION_DIFF_MS) * 0.4 : 0;
+    const score = titleSim * 0.45 + artistSim * 0.45 + durationBonus;
+
+    const isArtistMatch = artistSim >= 0.6;
+    const isTitleOrExactDuration = titleSim >= 0.5 || (durationDiff !== null && durationDiff <= 5000);
+
+    if ((isArtistMatch || titleSim >= 0.7) && score > bestScore) {
+      bestScore = score;
+      best = {
+        trackName: item.trackName,
+        artistName: item.artistName,
+        collectionName: item.collectionName ? stripReleaseSuffix(item.collectionName) : undefined,
+        durationMs: item.trackTimeMillis,
+        confident: isArtistMatch && (isTitleOrExactDuration || results.length === 1),
+      };
+    }
+  }
+
+  return best;
+}
+
+async function fetchItunesJp(
+  cleanTrack: string,
+  primaryArtist: string,
+  canonicalArtist: string | null,
+  durationMs: number | undefined,
+  timeoutMs: number
+): Promise<ItunesJpMatch | null> {
+  const startedAt = Date.now();
+  const term = `${cleanTrack} ${primaryArtist}`;
+  const jpUrl = `https://itunes.apple.com/search?${new URLSearchParams({
+    term,
+    country: 'jp',
+    lang: 'ja_jp',
+    entity: 'song',
+    limit: '5',
+  })}`;
+
+  const jpOutcome = await fetchJsonWithTimeout<ItunesSearchResponse>(jpUrl, timeoutMs);
+  const jpMatch = pickBestItunesCandidate(
+    jpOutcome.data?.results ?? [],
+    cleanTrack,
+    primaryArtist,
+    canonicalArtist,
+    durationMs
+  );
+
+  if (jpMatch) {
+    return jpMatch;
+  }
+
+  // Fallback for ASCII-only romanized titles: search US store -> map trackId to JP store
+  const remaining = timeoutMs - (Date.now() - startedAt);
+  if (!isAsciiOnly(cleanTrack) || remaining <= 600) {
+    return null;
+  }
+
+  const usUrl = `https://itunes.apple.com/search?${new URLSearchParams({
+    term,
+    country: 'us',
+    entity: 'song',
+    limit: '3',
+  })}`;
+  const usOutcome = await fetchJsonWithTimeout<ItunesSearchResponse>(usUrl, Math.min(remaining, 1200));
+  const usMatch = pickBestItunesCandidate(
+    usOutcome.data?.results ?? [],
+    cleanTrack,
+    primaryArtist,
+    canonicalArtist,
+    durationMs
+  );
+  const usTop = usOutcome.data?.results?.find(
+    (r) => r.trackName === usMatch?.trackName && r.artistName === usMatch?.artistName
+  );
+  if (!usTop) {
+    return null;
+  }
+
+  const lookupRemaining = timeoutMs - (Date.now() - startedAt);
+  if (lookupRemaining <= 300) {
+    return null;
+  }
+
+  const lookupUrl = `https://itunes.apple.com/lookup?${new URLSearchParams({
+    id: String(usTop.trackId),
+    country: 'jp',
+    lang: 'ja_jp',
+  })}`;
+  const lookupOutcome = await fetchJsonWithTimeout<ItunesSearchResponse>(lookupUrl, lookupRemaining);
+  const jpItem = lookupOutcome.data?.results?.[0];
+  if (!jpItem?.trackName || !jpItem.artistName) {
+    return null;
+  }
+
+  return {
+    trackName: jpItem.trackName,
+    artistName: jpItem.artistName,
+    collectionName: jpItem.collectionName ? stripReleaseSuffix(jpItem.collectionName) : undefined,
+    durationMs: jpItem.trackTimeMillis,
+    confident: true,
+  };
+}
+
+// --- Step 3: MusicBrainz Recording Verification ---
+
+function formatArtistCredit(credits?: MbArtistCredit[]): {
+  full: string | undefined;
+  primary: string | undefined;
+  mbids: string[];
+} {
+  if (!credits || credits.length === 0) {
+    return { full: undefined, primary: undefined, mbids: [] };
+  }
+
+  const full = credits
+    .map((c) => `${c.name ?? c.artist?.name ?? ''}${c.joinphrase ?? ''}`)
+    .join('')
+    .trim();
+
+  const primary = (credits[0]?.name ?? credits[0]?.artist?.name ?? '').trim() || undefined;
+  const mbids = credits
+    .map((c) => c.artist?.id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0);
+
+  return {
+    full: full || undefined,
+    primary,
+    mbids: Array.from(new Set(mbids)),
+  };
+}
+
+function pickBestRelease(releases?: MbRelease[]): MbRelease | null {
+  if (!releases || releases.length === 0) {
+    return null;
+  }
+
+  const scored = [...releases].sort((a, b) => {
+    const aOfficial = a.status?.toLowerCase() === 'official' ? 0 : 1;
+    const bOfficial = b.status?.toLowerCase() === 'official' ? 0 : 1;
+    if (aOfficial !== bOfficial) return aOfficial - bOfficial;
+
+    const aJp = a.country?.toUpperCase() === 'JP' ? 0 : 1;
+    const bJp = b.country?.toUpperCase() === 'JP' ? 0 : 1;
+    if (aJp !== bJp) return aJp - bJp;
+
+    const aDate = a.date || '9999-99-99';
+    const bDate = b.date || '9999-99-99';
+    return aDate.localeCompare(bDate);
+  });
+
+  return scored[0] ?? null;
+}
+
+function pickBestRecording(
+  recordings: MbRecording[],
+  targetDurationMs: number | undefined
+): MbRecording | null {
+  const qualified = recordings.filter((rec) => (rec.score ?? 100) >= MIN_MB_SCORE);
+  if (qualified.length === 0) {
+    return null;
+  }
+
+  const sorted = [...qualified].sort((a, b) => {
+    const scoreDiff = (b.score ?? 100) - (a.score ?? 100);
+    if (Math.abs(scoreDiff) >= 5) return scoreDiff;
+
+    if (targetDurationMs) {
+      const aDiff = typeof a.length === 'number' ? Math.abs(a.length - targetDurationMs) : Number.MAX_SAFE_INTEGER;
+      const bDiff = typeof b.length === 'number' ? Math.abs(b.length - targetDurationMs) : Number.MAX_SAFE_INTEGER;
+      if (aDiff !== bDiff) return aDiff - bDiff;
+    }
+
+    const aHasOfficial = a.releases?.some((r) => r.status?.toLowerCase() === 'official') ? 0 : 1;
+    const bHasOfficial = b.releases?.some((r) => r.status?.toLowerCase() === 'official') ? 0 : 1;
+    return aHasOfficial - bHasOfficial;
+  });
+
+  const best = sorted[0];
+  if (
+    best &&
+    targetDurationMs &&
+    typeof best.length === 'number' &&
+    Math.abs(best.length - targetDurationMs) > MAX_DURATION_DIFF_MS
+  ) {
+    return null;
+  }
+
+  return best ?? null;
+}
+
+function buildFactFromRecording(
+  recording: MbRecording,
+  source: 'musicbrainz-isrc' | 'musicbrainz-jp',
+  isrc?: string
+): CachedTrackFact {
+  const artistCredit = formatArtistCredit(recording['artist-credit']);
+  const release = pickBestRelease(recording.releases);
+
+  return {
+    status: 'resolved',
+    source,
+    canonicalTrack: recording.title,
+    canonicalArtistFull: artistCredit.full,
+    canonicalArtistPrimary: artistCredit.primary,
+    canonicalRelease: release?.title ? stripReleaseSuffix(release.title) : undefined,
+    recordingMbid: recording.id,
+    releaseMbid: release?.id,
+    releaseGroupMbid: release?.['release-group']?.id,
+    artistMbids: artistCredit.mbids.length > 0 ? artistCredit.mbids : undefined,
+    isrc: isrc ?? recording.isrcs?.[0],
+    durationMs: recording.length,
+    updatedAt: Date.now(),
+  };
+}
+
+// --- Step 4: Apply cached canonical fact according to active config ---
+
+function applyTrackFact(
+  original: ListenBrainz.TrackMetadata,
+  fact: CachedTrackFact,
+  config: MetadataFixConfig
+): { metadata: ListenBrainz.TrackMetadata; modified: boolean } {
+  if (fact.status === 'not_found' || config.mode === 'off') {
+    return { metadata: original, modified: false };
+  }
+
+  const nextAdditionalInfo: ListenBrainz.AdditionalInfo = {
+    ...(original.additional_info ?? {}),
+  };
+
+  let modified = false;
+
+  const setInfoIfPresent = <K extends keyof ListenBrainz.AdditionalInfo>(
+    key: K,
+    value: ListenBrainz.AdditionalInfo[K] | undefined
+  ) => {
+    if (value !== undefined && nextAdditionalInfo[key] === undefined) {
+      nextAdditionalInfo[key] = value;
+      modified = true;
+    }
+  };
+
+  setInfoIfPresent('recording_mbid', fact.recordingMbid);
+  setInfoIfPresent('release_mbid', fact.releaseMbid);
+  setInfoIfPresent('release_group_mbid', fact.releaseGroupMbid);
+  setInfoIfPresent('artist_mbids', fact.artistMbids);
+  setInfoIfPresent('isrc', fact.isrc);
+
+  let nextTrack = original.track_name;
+  let nextArtist = original.artist_name;
+  let nextRelease = original.release_name;
+
+  if (config.mode === 'fix') {
+    if (fact.canonicalTrack && fact.canonicalTrack !== original.track_name) {
+      nextTrack = fact.canonicalTrack;
+      modified = true;
+    }
+    const chosenArtist =
+      config.featArtistPolicy === 'primary'
+        ? fact.canonicalArtistPrimary ?? fact.canonicalArtistFull
+        : fact.canonicalArtistFull ?? fact.canonicalArtistPrimary;
+    if (chosenArtist && chosenArtist !== original.artist_name) {
+      nextArtist = chosenArtist;
+      modified = true;
+    }
+    if (fact.canonicalRelease && fact.canonicalRelease !== original.release_name) {
+      nextRelease = fact.canonicalRelease;
+      modified = true;
+    }
+  } else if (config.mode === 'enrich') {
+    if (!original.release_name && fact.canonicalRelease) {
+      nextRelease = fact.canonicalRelease;
+      modified = true;
+    }
+  }
+
+  const metadata: ListenBrainz.TrackMetadata = {
+    ...original,
+    track_name: nextTrack,
+    artist_name: nextArtist,
+    ...(nextRelease !== undefined ? { release_name: nextRelease } : {}),
+    ...(Object.keys(nextAdditionalInfo).length > 0 ? { additional_info: nextAdditionalInfo } : {}),
+  };
+
+  return { metadata, modified };
+}
+
+// --- Public entry point ---
+
+/**
+ * Resolves and enriches track metadata for Japanese artists using a KV-cached
+ * MusicBrainz Artist Gate + Deezer ISRC + iTunes JP + MusicBrainz Recording pipeline.
+ */
+export async function resolveTrackMetadata(
+  env: unknown,
+  metadata: ListenBrainz.TrackMetadata,
+  config: MetadataFixConfig,
+  options: ResolveTrackOptions = {}
+): Promise<ResolveTrackResult> {
+  const startedAt = Date.now();
+
+  if (config.mode === 'off') {
+    return {
+      metadata,
+      modified: false,
+      source: 'off',
+      fromCache: false,
+      shouldRetryAsync: false,
+      artistProfile: null,
+      elapsedMs: Date.now() - startedAt,
+    };
+  }
+
+  const cleanTrack = stripFeat(metadata.track_name);
+  const primaryArtist = extractPrimaryArtist(metadata.artist_name);
+  const durationMs = resolveDurationMs(metadata);
+  const trackCacheKey = await buildTrackCacheKey(primaryArtist, cleanTrack, durationMs);
+
+  // 1. Check track metadata cache first
+  if (!options.bypassCache) {
+    const cachedFact = await kvGetJson<CachedTrackFact>(env, trackCacheKey);
+    if (cachedFact) {
+      const applied = applyTrackFact(metadata, cachedFact, config);
+      return {
+        metadata: applied.metadata,
+        modified: applied.modified,
+        source: cachedFact.status === 'not_found' ? 'none' : 'cache',
+        fromCache: true,
+        shouldRetryAsync: cachedFact.status === 'degraded',
+        artistProfile: null,
+        elapsedMs: Date.now() - startedAt,
+      };
+    }
+  }
+
+  if (options.cacheOnly) {
+    return {
+      metadata,
+      modified: false,
+      source: 'cache-miss-only',
+      fromCache: false,
+      shouldRetryAsync: false,
+      artistProfile: null,
+      elapsedMs: Date.now() - startedAt,
+    };
+  }
+
+  const totalBudgetMs = options.totalBudgetMs ?? DEFAULT_TOTAL_BUDGET_MS;
+  const mbTracker = new MbRequestTracker(startedAt, totalBudgetMs, options.maxMbRetries ?? 0);
+
+  // 2. JP Artist Gate (strictly via MusicBrainz Artist country/area)
+  const artistMbidHint = metadata.additional_info?.artist_mbids?.[0];
+  const { profile: artistProfile } = await resolveArtistProfile(
+    env,
+    primaryArtist,
+    artistMbidHint,
+    mbTracker,
+    options
+  );
+
+  if (config.jpArtistOnly) {
+    if (artistProfile.status === 'transient_error') {
+      return {
+        metadata,
+        modified: false,
+        source: 'none',
+        fromCache: false,
+        shouldRetryAsync: true,
+        artistProfile,
+        elapsedMs: Date.now() - startedAt,
+      };
+    }
+
+    if (!artistProfile.isJp) {
+      return {
+        metadata,
+        modified: false,
+        source: 'skipped-non-jp',
+        fromCache: false,
+        shouldRetryAsync: false,
+        artistProfile,
+        elapsedMs: Date.now() - startedAt,
+      };
+    }
+  }
+
+  // 3. Parallel pre-probes: Deezer ISRC + iTunes JP
+  const preProbeTimeout = Math.min(DEFAULT_PRE_PROBE_TIMEOUT_MS, Math.max(500, mbTracker.remainingMs() - 800));
+  const incomingIsrc = metadata.additional_info?.isrc?.trim() || null;
+
+  const [deezerIsrc, itunesJp] = await Promise.all([
+    incomingIsrc
+      ? Promise.resolve(incomingIsrc)
+      : fetchDeezerIsrc(cleanTrack, primaryArtist, durationMs, preProbeTimeout),
+    fetchItunesJp(cleanTrack, primaryArtist, artistProfile.canonicalName, durationMs, preProbeTimeout),
+  ]);
+
+  const resolvedIsrc = incomingIsrc ?? deezerIsrc;
+  const targetDurationMs = durationMs ?? itunesJp?.durationMs;
+
+  // 4. MusicBrainz Recording verification
+  let fact: CachedTrackFact | null = null;
+  let mbTransientError = false;
+
+  if (resolvedIsrc && mbTracker.remainingMs() > 400) {
+    const isrcUrl = `https://musicbrainz.org/ws/2/recording/?${new URLSearchParams({
+      query: `isrc:${escapeLuceneQuery(resolvedIsrc)}`,
+      limit: '5',
+      fmt: 'json',
+    })}`;
+    const isrcOutcome = await mbTracker.getJson<MbRecordingSearchResponse>(isrcUrl);
+    mbTransientError = mbTransientError || isrcOutcome.transientError;
+
+    const best = pickBestRecording(isrcOutcome.data?.recordings ?? [], targetDurationMs);
+    if (best) {
+      fact = buildFactFromRecording(best, 'musicbrainz-isrc', resolvedIsrc);
+    }
+  }
+
+  if (!fact && mbTracker.remainingMs() > 400) {
+    const jpTrack = itunesJp ? stripFeat(itunesJp.trackName) : cleanTrack;
+    const jpArtist = itunesJp?.artistName ?? artistProfile.canonicalName ?? primaryArtist;
+
+    const query = artistProfile.arid
+      ? `arid:${artistProfile.arid} AND recording:"${escapeLuceneQuery(jpTrack)}"`
+      : `recording:"${escapeLuceneQuery(jpTrack)}" AND artist:"${escapeLuceneQuery(jpArtist)}"`;
+
+    const jpUrl = `https://musicbrainz.org/ws/2/recording/?${new URLSearchParams({
+      query,
+      limit: '5',
+      fmt: 'json',
+    })}`;
+    const jpOutcome = await mbTracker.getJson<MbRecordingSearchResponse>(jpUrl);
+    mbTransientError = mbTransientError || jpOutcome.transientError;
+
+    const best = pickBestRecording(jpOutcome.data?.recordings ?? [], targetDurationMs);
+    if (best) {
+      fact = buildFactFromRecording(best, 'musicbrainz-jp', resolvedIsrc ?? undefined);
+    }
+  }
+
+  // 5. Graceful degradation & tiered caching
+  let shouldRetryAsync = false;
+
+  if (!fact) {
+    if (itunesJp && itunesJp.confident) {
+      fact = {
+        status: mbTransientError ? 'degraded' : 'resolved',
+        source: 'itunes-jp',
+        canonicalTrack: stripFeat(itunesJp.trackName),
+        canonicalArtistFull: itunesJp.artistName,
+        canonicalArtistPrimary: extractPrimaryArtist(itunesJp.artistName),
+        canonicalRelease: itunesJp.collectionName,
+        isrc: resolvedIsrc ?? undefined,
+        durationMs: itunesJp.durationMs,
+        updatedAt: Date.now(),
+      };
+      shouldRetryAsync = mbTransientError;
+    } else if (mbTransientError) {
+      shouldRetryAsync = true;
+      return {
+        metadata,
+        modified: false,
+        source: 'none',
+        fromCache: false,
+        shouldRetryAsync: true,
+        artistProfile,
+        elapsedMs: Date.now() - startedAt,
+      };
+    } else {
+      fact = {
+        status: 'not_found',
+        source: 'none',
+        updatedAt: Date.now(),
+      };
+    }
+  }
+
+  if (!options.dryRun) {
+    const ttl =
+      fact.status === 'resolved'
+        ? TTL_RESOLVED_SECONDS
+        : fact.status === 'degraded'
+          ? TTL_TRANSIENT_SECONDS
+          : TTL_NOT_FOUND_SECONDS;
+    await kvPutJson(env, trackCacheKey, fact, ttl);
+  }
+
+  const applied = applyTrackFact(metadata, fact, config);
+  return {
+    metadata: applied.metadata,
+    modified: applied.modified,
+    source: fact.source,
+    fromCache: false,
+    shouldRetryAsync,
+    artistProfile,
+    elapsedMs: Date.now() - startedAt,
+  };
+}

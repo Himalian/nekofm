@@ -41,6 +41,11 @@ export interface ScrobbleRule {
 }
 
 /**
+ * Status of upstream scrobble forwarding for a history item.
+ */
+export type ForwardStatus = 'pending' | 'sent' | 'failed' | 'skipped';
+
+/**
  * Internal schema representing an ingested scrobble history record.
  */
 export interface ScrobbleHistoryItem {
@@ -51,5 +56,41 @@ export interface ScrobbleHistoryItem {
   timestamp: number;
   status: 'forwarded' | 'modified' | 'dropped';
   ruleApplied?: string;
+  forwardStatus?: ForwardStatus;
+}
+
+/**
+ * Persisted Last.fm authenticated session stored in KV.
+ */
+export interface LastFmSession {
+  sessionKey: string;
+  username: string;
+  connectedAt: number;
+  invalid?: boolean;
+}
+
+/**
+ * Normalized track payload passed to upstream scrobble forwarders.
+ */
+export interface ForwardTrackPayload {
+  artistName: string;
+  trackName: string;
+  releaseName?: string;
+  /** Unix timestamp in whole seconds (required for track.scrobble). */
+  timestamp?: number;
+  /** Track duration in whole seconds (optional). */
+  durationSeconds?: number;
+  /** MusicBrainz recording MBID when available. */
+  mbid?: string;
+}
+
+/**
+ * Aggregated outcome of an upstream forwarding attempt.
+ */
+export interface ForwardResult {
+  status: Exclude<ForwardStatus, 'pending'>;
+  accepted?: number;
+  ignored?: number;
+  error?: string;
 }
 

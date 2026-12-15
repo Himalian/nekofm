@@ -116,6 +116,7 @@ router.post('/1/submit-listens', async (c) => {
   const expectedToken = await getApiToken(c.env);
 
   if (!clientToken || clientToken !== expectedToken) {
+    console.warn('[submit-listens] rejected: invalid token');
     return c.json(
       {
         code: 401,
@@ -128,13 +129,24 @@ router.post('/1/submit-listens', async (c) => {
   let body: ListenBrainz.SubmitPayload;
   try {
     body = await c.req.json<ListenBrainz.SubmitPayload>();
-  } catch {
+  } catch (error) {
+    console.warn('[submit-listens] rejected: invalid JSON', {
+      error: error instanceof Error ? error.message : 'parse_error',
+    });
     return c.json({ code: 400, error: 'Invalid JSON payload' }, 400);
   }
 
   if (!body.payload || !Array.isArray(body.payload) || body.payload.length === 0) {
+    console.warn('[submit-listens] rejected: empty payload', { listenType: body?.listen_type });
     return c.json({ code: 400, error: 'Payload array cannot be empty' }, 400);
   }
+
+  const firstMeta = body.payload[0]?.track_metadata;
+  console.log('[submit-listens:in]', {
+    listenType: body.listen_type,
+    count: body.payload.length,
+    first: firstMeta ? `${firstMeta.artist_name ?? ''} - ${firstMeta.track_name ?? ''}` : null,
+  });
 
   const fixConfig = await getMetadataFixConfig(c.env);
 
@@ -180,6 +192,10 @@ router.post('/1/submit-listens', async (c) => {
   const rawMetadata = latestListen.track_metadata;
 
   if (!rawMetadata || !rawMetadata.artist_name || !rawMetadata.track_name) {
+    console.warn('[submit-listens] rejected: missing track_metadata fields', {
+      listenType: body.listen_type,
+      rawMetadata,
+    });
     return c.json({ code: 400, error: 'Missing track_metadata, artist_name, or track_name' }, 400);
   }
 

@@ -27,12 +27,20 @@ interface LastFmGetSessionResponse extends LastFmErrorBody {
   };
 }
 
+interface LastFmScrobbleItemResponse {
+  ignoredMessage?: {
+    code?: string;
+    '#text'?: string;
+  };
+}
+
 interface LastFmScrobbleResponse extends LastFmErrorBody {
   scrobbles?: {
     '@attr'?: {
       accepted?: number | string;
       ignored?: number | string;
     };
+    scrobble?: LastFmScrobbleItemResponse | LastFmScrobbleItemResponse[];
   };
 }
 
@@ -323,6 +331,7 @@ export async function updateLastFmNowPlaying(
     return { status: 'failed', error: result.message };
   }
 
+  console.log('[lastfm:now-playing] sent', { artist, track: title });
   return { status: 'sent' };
 }
 
@@ -419,10 +428,25 @@ export async function scrobbleTracksToLastFm(
     }
 
     if (ignored > 0) {
+      const rawScrobbles = result.data.scrobbles?.scrobble;
+      const scrobbleList = Array.isArray(rawScrobbles)
+        ? rawScrobbles
+        : rawScrobbles
+          ? [rawScrobbles]
+          : [];
+      const ignoredReasons = scrobbleList
+        .map((entry) => entry.ignoredMessage)
+        .filter((msg) => msg && msg.code && msg.code !== '0');
       console.warn('[lastfm:scrobble] batch had ignored tracks', {
         batchSize: chunk.length,
         accepted,
         ignored,
+        ignoredReasons,
+      });
+    } else {
+      console.log('[lastfm:scrobble] sent', {
+        batchSize: chunk.length,
+        accepted,
       });
     }
   }

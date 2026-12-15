@@ -55,6 +55,17 @@ const server = Bun.serve({
     }
 
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+      if (url.pathname.startsWith('/api/listenbrainz/')) {
+        const startedAt = Date.now();
+        const res = await app.fetch(req, serverEnv);
+        console.log('[http:listenbrainz]', {
+          method: req.method,
+          path: url.pathname,
+          status: res.status,
+          elapsedMs: Date.now() - startedAt,
+        });
+        return res;
+      }
       return app.fetch(req, serverEnv);
     }
 

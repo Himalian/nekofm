@@ -5,6 +5,7 @@ import nowPlayingRouter from './api/nowPlaying';
 import rulesRouter from './api/rules';
 import historyRouter from './api/history';
 import metadataFixRouter from './api/metadataFix';
+import lastfmRouter from './api/lastfm';
 
 const app = new Hono<{ Bindings: CloudflareBindings }>();
 
@@ -15,6 +16,7 @@ app.route('/api/now-playing', nowPlayingRouter);
 app.route('/api/rules', rulesRouter);
 app.route('/api/history', historyRouter);
 app.route('/api/metadata-fix', metadataFixRouter);
+app.route('/api/lastfm', lastfmRouter);
 
 app.get('/api/test', (c) => c.text(`Hello from NekoFM API,URL ${c.req.url}`));
 

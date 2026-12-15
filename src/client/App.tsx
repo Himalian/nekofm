@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Radio, Activity, KeyRound, SlidersHorizontal } from 'lucide-react';
+import { Activity, KeyRound, SlidersHorizontal } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import StatusPage from './pages/StatusPage';
 import TokenPage from './pages/TokenPage';
@@ -10,7 +10,7 @@ type TabType = 'status' | 'settings' | 'rules';
 const navItems = [
   { id: 'status' as TabType, label: 'Status', icon: Activity },
   { id: 'settings' as TabType, label: 'Settings', icon: KeyRound },
-  { id: 'rules' as TabType, label: 'Rules', icon: SlidersHorizontal },
+  // { id: 'rules' as TabType, label: 'Rules', icon: SlidersHorizontal },
 ];
 
 export default function App() {
@@ -19,12 +19,9 @@ export default function App() {
   return (
     <div className="flex min-h-screen flex-col bg-background font-sans text-foreground antialiased">
       {/* Top App Header */}
-      <header className="border-b border-border bg-background">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-6">
-          <div className="flex items-center gap-2">
-            <Radio className="size-5 text-foreground" aria-hidden="true" />
-            <h1 className="text-xl font-semibold tracking-tight text-foreground">NekoFM</h1>
-          </div>
+      <header className="">
+        <div className="mx-auto flex h-16 max-w-5xl items-center px-4 sm:px-6">
+          <h1 className="text-xl font-bold tracking-tight">NekoFM</h1>
         </div>
       </header>
 
@@ -38,7 +35,7 @@ export default function App() {
           <div className="mx-auto max-w-5xl px-6">
             <TabsList
               variant="line"
-              className="h-auto w-full justify-start gap-6 overflow-x-auto rounded-none bg-transparent p-0"
+              className="h-auto w-full justify-start gap-6 rounded-none bg-transparent p-0"
             >
               {navItems.map((tab) => {
                 const Icon = tab.icon;
@@ -46,7 +43,7 @@ export default function App() {
                   <TabsTrigger
                     key={tab.id}
                     value={tab.id}
-                    className="flex-none cursor-pointer gap-2 rounded-none border-b-2 border-transparent px-0 py-4 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground data-active:border-primary data-active:text-foreground after:hidden"
+						className="flex-none cursor-pointer gap-2 rounded-none border-b-2 border-transparent px-0 py-4 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground data-active:border-primary data-active:text-foreground after:hidden"
                   >
                     <Icon className="size-4" aria-hidden="true" />
                     <span>{tab.label}</span>

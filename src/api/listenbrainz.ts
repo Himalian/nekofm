@@ -1,11 +1,57 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import type { ListenBrainz } from '../types/listenbrainz';
 import type { NowPlayingTrack, ScrobbleHistoryItem } from '../types/scrobble_schema';
 import { getApiToken } from '../services/apiToken';
-import { setNowPlaying } from '../services/nowPlaying';
-import { addHistoryItems } from '../services/history';
+import { setNowPlaying, updateNowPlayingIfMatches } from '../services/nowPlaying';
+import { addHistory, addHistoryItems, updateHistoryItem } from '../services/history';
+import { getMetadataFixConfig } from '../services/metadataFixConfig';
+import { resolveTrackMetadata } from '../services/musicBrainz';
 
 const router = new Hono<{ Bindings: CloudflareBindings }>();
+
+const ASYNC_RETRY_BUDGET_MS = 12_000;
+const ASYNC_RETRY_MAX_MB_RETRIES = 2;
+
+/**
+ * Schedules a background promise via Workers ExecutionContext.waitUntil when available.
+ */
+function runInBackground(c: Context<{ Bindings: CloudflareBindings }>, task: Promise<unknown>): void {
+  try {
+    c.executionCtx.waitUntil(task);
+  } catch {
+    void task;
+  }
+}
+
+/**
+ * Builds a NowPlayingTrack record from normalized ListenBrainz metadata.
+ */
+function buildNowPlayingRecord(
+  metadata: ListenBrainz.TrackMetadata,
+  listenType: ListenBrainz.ListenType,
+  listenedAt: number | null,
+  updatedAt: number
+): NowPlayingTrack {
+  const durationMs =
+    metadata.additional_info?.duration_ms ??
+    (typeof metadata.additional_info?.duration === 'number'
+      ? metadata.additional_info.duration * 1000
+      : undefined);
+
+  return {
+    trackName: metadata.track_name,
+    artistName: metadata.artist_name,
+    releaseName: metadata.release_name,
+    listenedAt,
+    updatedAt,
+    durationMs,
+    mediaPlayer: metadata.additional_info?.media_player,
+    submissionClient: metadata.additional_info?.submission_client,
+    musicService: metadata.additional_info?.music_service ?? metadata.additional_info?.music_service_name,
+    additionalInfo: metadata.additional_info,
+    listenType,
+  };
+}
 
 /**
  * Extracts and normalizes the bearer or token credential from the Authorization header.
@@ -85,59 +131,153 @@ router.post('/1/submit-listens', async (c) => {
     return c.json({ code: 400, error: 'Payload array cannot be empty' }, 400);
   }
 
-  const latestListen = body.payload[0];
-  const metadata = latestListen.track_metadata;
+  const fixConfig = await getMetadataFixConfig(c.env);
 
-  if (!metadata || !metadata.artist_name || !metadata.track_name) {
-    return c.json({ code: 400, error: 'Missing track_metadata, artist_name, or track_name' }, 400);
-  }
-
-  const durationMs =
-    metadata.additional_info?.duration_ms ??
-    (typeof metadata.additional_info?.duration === 'number'
-      ? metadata.additional_info.duration * 1000
-      : undefined);
-
-  if (body.listen_type === 'playing_now') {
-    const nowPlayingRecord: NowPlayingTrack = {
-      trackName: metadata.track_name,
-      artistName: metadata.artist_name,
-      releaseName: metadata.release_name,
-      listenedAt: latestListen.listened_at ?? null,
-      updatedAt: Date.now(),
-      durationMs,
-      mediaPlayer: metadata.additional_info?.media_player,
-      submissionClient: metadata.additional_info?.submission_client,
-      musicService: metadata.additional_info?.music_service ?? metadata.additional_info?.music_service_name,
-      additionalInfo: metadata.additional_info,
-      listenType: body.listen_type,
-    };
-
-    await setNowPlaying(c.env, nowPlayingRecord);
-  } else if (body.listen_type === 'single' || body.listen_type === 'import') {
+  // Handle batch imports without touching Now Playing or making external requests
+  if (body.listen_type === 'import') {
     const historyItems: ScrobbleHistoryItem[] = [];
 
     for (const listen of body.payload) {
       const meta = listen.track_metadata;
       if (!meta?.track_name || !meta?.artist_name) continue;
 
+      const resolved = await resolveTrackMetadata(c.env, meta, fixConfig, { cacheOnly: true });
       const ts = listen.listened_at
         ? (listen.listened_at < 1e11 ? listen.listened_at * 1000 : listen.listened_at)
         : Date.now();
 
       historyItems.push({
         id: crypto.randomUUID(),
-        trackName: meta.track_name,
-        artistName: meta.artist_name,
-        releaseName: meta.release_name,
+        trackName: resolved.metadata.track_name,
+        artistName: resolved.metadata.artist_name,
+        releaseName: resolved.metadata.release_name,
         timestamp: ts,
-        status: 'forwarded',
+        status: resolved.modified ? 'modified' : 'forwarded',
+        ...(resolved.modified ? { ruleApplied: `metadata-fix:${resolved.source}` } : {}),
       });
     }
 
     if (historyItems.length > 0) {
       await addHistoryItems(c.env, historyItems);
     }
+
+    return c.json({ status: 'ok' });
+  }
+
+  const latestListen = body.payload[0];
+  const rawMetadata = latestListen.track_metadata;
+
+  if (!rawMetadata || !rawMetadata.artist_name || !rawMetadata.track_name) {
+    return c.json({ code: 400, error: 'Missing track_metadata, artist_name, or track_name' }, 400);
+  }
+
+  const resolveResult = await resolveTrackMetadata(c.env, rawMetadata, fixConfig);
+
+  console.log('[metadata-fix]', {
+    listenType: body.listen_type,
+    input: `${rawMetadata.artist_name} - ${rawMetadata.track_name}`,
+    output: `${resolveResult.metadata.artist_name} - ${resolveResult.metadata.track_name}`,
+    modified: resolveResult.modified,
+    source: resolveResult.source,
+    fromCache: resolveResult.fromCache,
+    artistProfile: resolveResult.artistProfile
+      ? {
+          name: resolveResult.artistProfile.canonicalName,
+          country: resolveResult.artistProfile.country,
+          isJp: resolveResult.artistProfile.isJp,
+          status: resolveResult.artistProfile.status,
+        }
+      : null,
+    shouldRetryAsync: resolveResult.shouldRetryAsync,
+    elapsedMs: resolveResult.elapsedMs,
+  });
+
+  const resolvedMetadata = resolveResult.metadata;
+  const updatedAt = Date.now();
+  const listenedAt = latestListen.listened_at ?? null;
+
+  if (body.listen_type === 'playing_now') {
+    const nowPlayingRecord = buildNowPlayingRecord(
+      resolvedMetadata,
+      body.listen_type,
+      listenedAt,
+      updatedAt
+    );
+    await setNowPlaying(c.env, nowPlayingRecord);
+  }
+
+  let historyItemId: string | null = null;
+  if (body.listen_type === 'single') {
+    historyItemId = crypto.randomUUID();
+    const ts = listenedAt
+      ? (listenedAt < 1e11 ? listenedAt * 1000 : listenedAt)
+      : updatedAt;
+
+    const historyItem: ScrobbleHistoryItem = {
+      id: historyItemId,
+      trackName: resolvedMetadata.track_name,
+      artistName: resolvedMetadata.artist_name,
+      releaseName: resolvedMetadata.release_name,
+      timestamp: ts,
+      status: resolveResult.modified ? 'modified' : 'forwarded',
+      ...(resolveResult.modified ? { ruleApplied: `metadata-fix:${resolveResult.source}` } : {}),
+    };
+    await addHistory(c.env, historyItem);
+  }
+
+  // If synchronous resolution hit a transient upstream failure (timeout / 503),
+  // schedule an async background retry to warm KV cache and backfill Now Playing / History.
+  if (resolveResult.shouldRetryAsync) {
+    const env = c.env;
+    const listenType = body.listen_type;
+    const targetHistoryId = historyItemId;
+
+    const retryTask = (async () => {
+      try {
+        const retryResult = await resolveTrackMetadata(env, rawMetadata, fixConfig, {
+          bypassCache: true,
+          totalBudgetMs: ASYNC_RETRY_BUDGET_MS,
+          maxMbRetries: ASYNC_RETRY_MAX_MB_RETRIES,
+        });
+
+        console.log('[metadata-fix:async]', {
+          listenType,
+          input: `${rawMetadata.artist_name} - ${rawMetadata.track_name}`,
+          output: `${retryResult.metadata.artist_name} - ${retryResult.metadata.track_name}`,
+          modified: retryResult.modified,
+          source: retryResult.source,
+          elapsedMs: retryResult.elapsedMs,
+        });
+
+        if (!retryResult.modified) {
+          return;
+        }
+
+        if (listenType === 'playing_now') {
+          const refreshedNowPlaying = buildNowPlayingRecord(
+            retryResult.metadata,
+            listenType,
+            listenedAt,
+            updatedAt
+          );
+          await updateNowPlayingIfMatches(env, updatedAt, refreshedNowPlaying);
+        }
+
+        if (targetHistoryId) {
+          await updateHistoryItem(env, targetHistoryId, {
+            trackName: retryResult.metadata.track_name,
+            artistName: retryResult.metadata.artist_name,
+            releaseName: retryResult.metadata.release_name,
+            status: 'modified',
+            ruleApplied: `metadata-fix:${retryResult.source}`,
+          });
+        }
+      } catch {
+        // Background backfill is best-effort and must never crash the isolate
+      }
+    })();
+
+    runInBackground(c, retryTask);
   }
 
   return c.json({ status: 'ok' });

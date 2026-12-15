@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import {
   buildLastFmAuthUrl,
@@ -12,6 +12,48 @@ const OAUTH_STATE_COOKIE = 'nekofm_lastfm_oauth_state';
 const OAUTH_STATE_MAX_AGE_SECONDS = 600;
 
 const lastfmRouter = new Hono<{ Bindings: CloudflareBindings }>();
+
+/**
+ * Resolves the public origin behind reverse proxies or Cloudflare Tunnel.
+ * Prefers explicit PUBLIC_ORIGIN, then X-Forwarded-Proto/Host (or CF-Visitor), then request URL.
+ */
+function resolvePublicOrigin(c: Context<{ Bindings: CloudflareBindings }>): URL {
+  const envRecord = c.env as unknown as Record<string, unknown> | undefined;
+  const configuredOrigin =
+    typeof envRecord?.PUBLIC_ORIGIN === 'string' ? envRecord.PUBLIC_ORIGIN.trim() : '';
+
+  if (configuredOrigin) {
+    try {
+      return new URL(configuredOrigin);
+    } catch {
+      // Fall through to header/request inspection on malformed PUBLIC_ORIGIN
+    }
+  }
+
+  const requestUrl = new URL(c.req.url);
+  let proto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+
+  if (!proto) {
+    const cfVisitor = c.req.header('cf-visitor');
+    if (cfVisitor) {
+      try {
+        const parsed = JSON.parse(cfVisitor) as { scheme?: string };
+        if (parsed.scheme === 'https' || parsed.scheme === 'http') {
+          proto = parsed.scheme;
+        }
+      } catch {
+        // Ignore malformed CF-Visitor header
+      }
+    }
+  }
+
+  const forwardedHost =
+    c.req.header('x-forwarded-host')?.split(',')[0]?.trim() || c.req.header('host')?.trim();
+  const effectiveProto = proto === 'https' || proto === 'http' ? `${proto}:` : requestUrl.protocol;
+  const effectiveHost = forwardedHost || requestUrl.host;
+
+  return new URL(`${effectiveProto}//${effectiveHost}`);
+}
 
 /**
  * GET /api/lastfm/status
@@ -44,13 +86,13 @@ lastfmRouter.get('/auth-url', (c) => {
     return c.json({ error: 'Last.fm API credentials are not configured' }, 503);
   }
 
-  const requestUrl = new URL(c.req.url);
-  const callbackUrl = `${requestUrl.origin}/api/lastfm/callback`;
+  const publicOrigin = resolvePublicOrigin(c);
+  const callbackUrl = `${publicOrigin.origin}/api/lastfm/callback`;
 
   setCookie(c, OAUTH_STATE_COOKIE, crypto.randomUUID(), {
     httpOnly: true,
     sameSite: 'Lax',
-    secure: requestUrl.protocol === 'https:',
+    secure: publicOrigin.protocol === 'https:',
     path: '/api/lastfm',
     maxAge: OAUTH_STATE_MAX_AGE_SECONDS,
   });

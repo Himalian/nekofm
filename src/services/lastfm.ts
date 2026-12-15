@@ -102,9 +102,24 @@ async function markLastFmSessionInvalid(env: unknown, session: LastFmSession): P
 }
 
 /**
- * Computes a lowercase hex MD5 digest using Cloudflare Workers' native Web Crypto extension.
+ * Computes a lowercase hex MD5 digest across both Bun (Docker/standalone) and
+ * Cloudflare Workers (native Web Crypto MD5 extension).
  */
 async function md5Hex(input: string): Promise<string> {
+  const bunRuntime = (
+    globalThis as unknown as {
+      Bun?: {
+        CryptoHasher?: new (algorithm: string) => {
+          update(data: string): { digest(encoding: 'hex'): string };
+        };
+      };
+    }
+  ).Bun;
+
+  if (bunRuntime?.CryptoHasher) {
+    return new bunRuntime.CryptoHasher('md5').update(input).digest('hex');
+  }
+
   const bytes = new TextEncoder().encode(input);
   const digest = await crypto.subtle.digest('MD5', bytes);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');

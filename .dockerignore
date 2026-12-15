@@ -1,0 +1,15 @@
+.git
+.jj
+.wrangler
+.vite
+node_modules
+dist
+dist-server
+data
+.env
+.env.*
+!.env.example
+.dev.vars
+*.log
+.DS_Store
+worker-configuration.d.ts

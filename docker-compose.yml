@@ -1,0 +1,37 @@
+services:
+  nekofm:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nekofm
+    restart: unless-stopped
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${HOST_PORT:-3000}:3000"
+    environment:
+      PORT: "3000"
+      HOST: "0.0.0.0"
+      STORAGE_BACKEND: "${STORAGE_BACKEND:-sqlite}"
+      SQLITE_PATH: "/data/nekofm.sqlite"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-}"
+      API_TOKEN: "${API_TOKEN:-}"
+      LASTFM_API_KEY: "${LASTFM_API_KEY:-}"
+      LASTFM_API_SECRET: "${LASTFM_API_SECRET:-}"
+      ENABLE_DEEZER_PROBE: "${ENABLE_DEEZER_PROBE:-true}"
+      HTTP_PROXY: "${HTTP_PROXY:-}"
+      HTTPS_PROXY: "${HTTPS_PROXY:-}"
+      NO_PROXY: "${NO_PROXY:-localhost,127.0.0.1,nekofm}"
+    volumes:
+      - "${DATA_DIR:-./data}:/data"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: nekofm-cloudflared
+    restart: unless-stopped
+    profiles:
+      - tunnel
+    depends_on:
+      nekofm:
+        condition: service_healthy
+    command: tunnel --no-autoupdate --protocol ${CLOUDFLARED_PROTOCOL:-http2} run
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in .env when COMPOSE_PROFILES=tunnel is enabled}"

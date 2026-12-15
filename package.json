@@ -5,6 +5,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:client": "NEKOFM_STANDALONE=true vite build",
+    "build:server": "bun build src/server.ts --target=bun --outfile=dist/server.js --minify",
     "start:standalone": "bun run src/server.ts",
     "preview": "$npm_execpath run build && vite preview",
     "deploy": "$npm_execpath run build && wrangler deploy",

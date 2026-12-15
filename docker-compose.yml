@@ -5,6 +5,7 @@ services:
       dockerfile: Dockerfile
     container_name: nekofm
     restart: unless-stopped
+    mem_limit: 256m
     ports:
       - "${BIND_HOST:-127.0.0.1}:${HOST_PORT:-3000}:3000"
     environment:
@@ -22,3 +23,8 @@ services:
       NO_PROXY: "${NO_PROXY:-localhost,127.0.0.1,nekofm}"
     volumes:
       - "${DATA_DIR:-./data}:/data"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"

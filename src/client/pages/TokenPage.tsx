@@ -14,7 +14,7 @@ export default function TokenPage() {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const clickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const enteredEditAtRef = useRef<number>(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -24,7 +24,6 @@ export default function TokenPage() {
     });
 
     return () => {
-      if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
     };
   }, []);
@@ -53,25 +52,35 @@ export default function TokenPage() {
     }
   };
 
-  const handleInputClick = () => {
-    if (isEditing) return;
-    if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
-    clickTimerRef.current = setTimeout(() => {
-      if (!isEditing) {
-        void handleCopyToken();
-      }
-    }, 200);
-  };
-
   const enterEditMode = () => {
-    if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
     clearCopiedState();
     setDraftToken(token);
     setIsEditing(true);
+    enteredEditAtRef.current = Date.now();
     requestAnimationFrame(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
     });
+  };
+
+  const handleInputClick = () => {
+    if (isEditing) return;
+    enterEditMode();
+  };
+
+  const handleInputDoubleClick = () => {
+    // Allow normal word selection if the user is already actively editing modified text
+    const isFreshDoubleClick =
+      !isEditing ||
+      draftToken === token ||
+      Date.now() - enteredEditAtRef.current < 400;
+
+    if (!isFreshDoubleClick) return;
+
+    setIsEditing(false);
+    setDraftToken(token);
+    inputRef.current?.blur();
+    void handleCopyToken();
   };
 
   const exitEditMode = async (commit: boolean) => {
@@ -169,17 +178,17 @@ export default function TokenPage() {
               value={isCopied ? '✓ Copied' : isEditing ? draftToken : token}
               onChange={(e) => setDraftToken(e.target.value)}
               onClick={handleInputClick}
-              onDoubleClick={enterEditMode}
+              onDoubleClick={handleInputDoubleClick}
               onKeyDown={handleInputKeyDown}
               onBlur={() => void exitEditMode(true)}
-              title="Click to copy, double-click to edit"
+              title="Click to edit, double-click to copy"
               className={cn(
                 'h-9 flex-1 font-mono text-[13px] transition-colors',
                 isCopied
                   ? 'border-emerald-400 bg-emerald-400 font-semibold text-emerald-950 dark:bg-emerald-400'
                   : isEditing
                     ? 'cursor-text border-ring bg-card text-foreground'
-                    : 'cursor-pointer select-all bg-card text-foreground'
+                    : 'cursor-text bg-card text-foreground'
               )}
             />
             <Button
@@ -193,9 +202,6 @@ export default function TokenPage() {
               <span>Reset</span>
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">
-            Click to copy, double-click to edit custom token.
-          </p>
         </div>
 
         {/* ListenBrainz API Endpoint Code Block */}
@@ -203,12 +209,9 @@ export default function TokenPage() {
           <span className="text-sm font-medium text-foreground">
             ListenBrainz Compatible Endpoint
           </span>
-          <div className="flex flex-col gap-1 overflow-x-auto rounded-md border border-border bg-card p-4">
-            <code className="font-mono text-[13px] text-foreground">
-              POST {endpointUrl}
-            </code>
-            <code className="font-mono text-xs text-muted-foreground">
-              Authorization: Token {token || '<your-token>'}
+          <div className="flex flex-col overflow-x-auto rounded-md border border-border bg-card p-2">
+            <code className="h-9 flex-1 font-mono text-[13px] transition-colors">
+              {endpointUrl}
             </code>
           </div>
         </div>

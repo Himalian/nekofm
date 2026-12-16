@@ -57,6 +57,20 @@ export async function fetchHistory(): Promise<ScrobbleHistoryItem[]> {
   return data.history ?? [];
 }
 
+export async function deleteHistoryItem(id: string): Promise<void> {
+  const res = await fetch(`/api/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  if (!res.ok) {
+    throw new Error('Failed to delete history item');
+  }
+}
+
+export async function clearHistory(): Promise<void> {
+  const res = await fetch('/api/history', { method: 'DELETE' });
+  if (!res.ok) {
+    throw new Error('Failed to clear history');
+  }
+}
+
 export interface LastFmStatus {
   configured: boolean;
   connected: boolean;

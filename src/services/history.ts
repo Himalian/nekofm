@@ -1,5 +1,5 @@
 import type { ScrobbleHistoryItem } from '../types/scrobble_schema';
-import { STORAGE_KEYS, getStorageItem, setStorageItem } from './storage';
+import { STORAGE_KEYS, deleteStorageItem, getStorageItem, setStorageItem } from './storage';
 
 export type { ScrobbleHistoryItem };
 
@@ -45,5 +45,25 @@ export async function updateHistoryItem(
   updated[idx] = { ...updated[idx], ...patch };
   await setStorageItem(STORAGE_KEYS.HISTORY, updated, env);
   return true;
+}
+
+/**
+ * Deletes a single history entry by ID. Returns true if an entry was removed.
+ */
+export async function deleteHistoryItem(env: unknown, id: string): Promise<boolean> {
+  const list = await getHistory(env);
+  const updated = list.filter((entry) => entry.id !== id);
+  if (updated.length === list.length) {
+    return false;
+  }
+  await setStorageItem(STORAGE_KEYS.HISTORY, updated, env);
+  return true;
+}
+
+/**
+ * Removes all recorded scrobble history entries.
+ */
+export async function clearHistory(env: unknown): Promise<void> {
+  await deleteStorageItem(STORAGE_KEYS.HISTORY, env);
 }
 

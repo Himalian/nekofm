@@ -282,7 +282,7 @@ async function buildTrackCacheKey(
       : 'na';
   const raw = `${normalizeText(primaryArtist)}|${normalizeText(cleanTrack)}|${durationBucket}`;
   const hash = await sha256Hex(raw);
-  return `nekofm:meta_cache:v4:${hash}`;
+  return `nekofm:meta_cache:v5:${hash}`;
 }
 
 function resolveDurationMs(metadata: ListenBrainz.TrackMetadata): number | undefined {
@@ -689,9 +689,38 @@ function isVerifiedJpItunesMatch(
   if (isAsciiOnly(originalMetadata.track_name) && containsJapaneseOrKanji(match.trackName)) {
     return true;
   }
+  // If an ASCII/absent input release translated into a kana or kanji JP album title
+  // (e.g. "odoru yo-ni" -> "踊る様に"; Western albums keep English titles on Apple Music JP),
+  // treat it as Japanese.
+  if (
+    match.collectionName &&
+    (!originalMetadata.release_name || isAsciiOnly(originalMetadata.release_name)) &&
+    containsJapaneseOrKanji(match.collectionName)
+  ) {
+    return true;
+  }
   return false;
 }
 
+/**
+ * Extracts normalized remix descriptor text (e.g. "maretu" from "失敗作少女 (MARETU Remix)")
+ * so a specific remix is never silently replaced by a different remixer's version.
+ */
+function extractRemixLabel(title: string): string | null {
+  const match = title.match(/[\(\[\-〜~]\s*([^\)\]\-〜~]*?\b(?:remix|re-mix)\b[^\)\]\-〜~]*)/i);
+  if (!match?.[1]) return null;
+  const cleaned = normalizeText(match[1].replace(/\b(?:remix|re-mix)\b/gi, ''));
+  return cleaned || null;
+}
+
+/**
+ * Computes artist similarity while recognizing collaborations (e.g. "かいりきベア" vs "かいりきベア & MARETU").
+ */
+function artistSimilarity(queryArtist: string, candidateArtist: string): number {
+  const direct = textSimilarity(queryArtist, candidateArtist);
+  const lead = textSimilarity(queryArtist, extractLeadCollaborator(candidateArtist)) * 0.95;
+  return Math.max(direct, lead);
+}
 /**
  * Extracts the lead collaborator from multi-artist strings (e.g. "廻花 & 花譜" -> "廻花")
  * for secondary artist lookup and MusicBrainz recording queries.
@@ -737,14 +766,22 @@ function pickBestItunesCandidate(
     }
   }
 
+  const inputRemixLabel = extractRemixLabel(cleanTrack);
+
   for (const item of results) {
     if (!item.trackName || !item.artistName) continue;
 
     const itemCleanTrack = stripFeat(item.trackName);
+    const itemRemixLabel = extractRemixLabel(itemCleanTrack);
+    // Reject mismatched remixer versions (e.g. "MARETU Remix" must never match "稲葉曇 Remix")
+    if (inputRemixLabel && itemRemixLabel && textSimilarity(inputRemixLabel, itemRemixLabel) < 0.5) {
+      continue;
+    }
+
     const titleSim = textSimilarity(cleanTrack, itemCleanTrack);
     const artistSim = Math.max(
-      textSimilarity(primaryArtist, item.artistName),
-      canonicalArtist ? textSimilarity(canonicalArtist, item.artistName) : 0
+      artistSimilarity(primaryArtist, item.artistName),
+      canonicalArtist ? artistSimilarity(canonicalArtist, item.artistName) : 0
     );
 
     const hasDuration = typeof durationMs === 'number' && typeof item.trackTimeMillis === 'number';
@@ -757,11 +794,13 @@ function pickBestItunesCandidate(
     // For JP romanized tracks (e.g. "akanesasu" -> "あかねさす頃"), titleSim can be 0
     // while canonicalArtist matches strongly (e.g. "ずっと真夜中でいいのに。") and duration matches closely.
     const durationBonus = durationDiff !== null ? Math.max(0, 1 - durationDiff / MAX_DURATION_DIFF_MS) * 0.4 : 0;
+    const exactTitleBonus = titleSim === 1 ? 0.15 : 0;
     // Prefer original studio editions over Remaster/Live/Instrumental variants when the input has no such tag
     const remasterPenalty = !hasRemasterSuffix(cleanTrack) && hasRemasterSuffix(item.trackName) ? 0.08 : 0;
     const altVersionPenalty =
       !hasAlternateVersionSuffix(cleanTrack) && hasAlternateVersionSuffix(item.trackName) ? 0.25 : 0;
-    const score = titleSim * 0.45 + artistSim * 0.45 + durationBonus - remasterPenalty - altVersionPenalty;
+    const score =
+      titleSim * 0.55 + artistSim * 0.35 + durationBonus + exactTitleBonus - remasterPenalty - altVersionPenalty;
 
     const isArtistMatch = artistSim >= 0.6;
     const isTitleOrExactDuration = titleSim >= 0.5 || (durationDiff !== null && durationDiff <= 5000);
@@ -987,8 +1026,8 @@ async function fetchItunesJp(
 
         const titleSim = textSimilarity(cleanTrack, stripFeat(usItem.trackName));
         const artistSim = Math.max(
-          textSimilarity(primaryArtist, usItem.artistName),
-          canonicalArtist ? textSimilarity(canonicalArtist, usItem.artistName) : 0
+          artistSimilarity(primaryArtist, usItem.artistName),
+          canonicalArtist ? artistSimilarity(canonicalArtist, usItem.artistName) : 0
         );
         const hasDuration =
           typeof durationMs === 'number' && typeof usItem.trackTimeMillis === 'number';
@@ -1072,6 +1111,51 @@ async function fetchItunesJp(
             collectionArtistName: jpItem.collectionArtistName?.trim() || undefined,
             primaryGenreName: jpItem.primaryGenreName?.trim() || undefined,
             durationMs: jpItem.trackTimeMillis,
+            confident: true,
+          };
+        }
+      }
+
+      // Split-ID alignment: some JP anime labels (e.g. King Records) assign different trackIds
+      // to JP and US releases. Align the US-confirmed track with JP search results by tight duration.
+      const targetMs = durationMs ?? usTop.trackTimeMillis;
+      if (typeof targetMs === 'number' && jpResults.length > 0) {
+        const inputIsAlt = hasAlternateVersionSuffix(cleanTrack);
+        const aligned = jpResults
+          .filter((item) => {
+            if (!item.trackName || !item.artistName || typeof item.trackTimeMillis !== 'number') {
+              return false;
+            }
+            if (isNonJpCjkGenre(item.primaryGenreName)) {
+              return false;
+            }
+            if (Math.abs(item.trackTimeMillis - targetMs) > 3000) {
+              return false;
+            }
+            if (!inputIsAlt && hasAlternateVersionSuffix(item.trackName)) {
+              return false;
+            }
+            return (
+              isJpExclusiveGenre(item.primaryGenreName) ||
+              containsJapaneseOrKanji(item.trackName) ||
+              containsJapaneseOrKanji(item.collectionName)
+            );
+          })
+          .sort(
+            (a, b) =>
+              Math.abs(a.trackTimeMillis! - targetMs) - Math.abs(b.trackTimeMillis! - targetMs)
+          )[0];
+
+        if (aligned?.trackName && aligned.artistName) {
+          return {
+            trackName: aligned.trackName,
+            artistName: aligned.artistName,
+            collectionName: aligned.collectionName
+              ? stripReleaseSuffix(aligned.collectionName)
+              : undefined,
+            collectionArtistName: aligned.collectionArtistName?.trim() || undefined,
+            primaryGenreName: aligned.primaryGenreName?.trim() || undefined,
+            durationMs: aligned.trackTimeMillis,
             confident: true,
           };
         }

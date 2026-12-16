@@ -228,6 +228,50 @@
       }
     },
     {
+      "id": "kairiki-bear-failure-girl-maretu-remix",
+      "category": "jp-collab-remix-exact-remixer-match",
+      "input": {
+        "artist_name": "Kairiki Bear",
+        "track_name": "失敗作少女 (MARETU Remix)",
+        "duration_ms": 184813
+      },
+      "expected": {
+        "artist_name": "かいりきベア & MARETU",
+        "track_name": "失敗作少女 (MARETU Remix)",
+        "modified": true
+      }
+    },
+    {
+      "id": "polkadot-stingray-odoru-yoni",
+      "category": "jp-rock-english-track-jp-album-and-artist",
+      "input": {
+        "artist_name": "Polkadot Stingray",
+        "track_name": "odoru yo-ni",
+        "release_name": "odoru yo-ni",
+        "duration_ms": 168680
+      },
+      "expected": {
+        "artist_name": "ポルカドットスティングレイ",
+        "track_name": "odoru yo-ni",
+        "release_name": "踊る様に",
+        "modified": true
+      }
+    },
+    {
+      "id": "pop-team-epic-nakayopiece-split-id",
+      "category": "jp-anime-split-track-id-duration-align",
+      "input": {
+        "artist_name": "Popuko(CV:Manaka Iwami) & Pipimi(CV:Ikumi Hasegawa)",
+        "track_name": "Nakayopiece (Female Ver.)",
+        "duration_ms": 194173
+      },
+      "expected": {
+        "artist_name": "ポプ子(CV:石見舞菜香) & ピピ美(CV:長谷川育美)",
+        "track_name": "仲良ピース(女性Ver.)",
+        "modified": true
+      }
+    },
+    {
       "id": "control-taylor-swift-cruel-summer",
       "category": "control-western-non-jp",
       "input": {

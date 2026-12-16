@@ -50,7 +50,7 @@ export default function NowPlaying({ className }: NowPlayingProps) {
       <div className="flex items-center justify-between gap-4">
         <h2
           id="now-playing-heading"
-          className="text-[11px] font-semibold uppercase tracking-[0.05em] text-muted-foreground"
+          className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground"
         >
           Now Playing
         </h2>
@@ -106,9 +106,11 @@ export default function NowPlaying({ className }: NowPlayingProps) {
             <p className="truncate text-xl font-semibold tracking-tight text-foreground">
               {nowPlaying.trackName}
             </p>
+            <p className="truncate text-sm">
+              {nowPlaying.artistName || 'Unknown Artist'} 
+			</p>
             <p className="truncate text-sm text-muted-foreground">
-              {nowPlaying.artistName || 'Unknown Artist'}
-              {nowPlaying.releaseName ? ` · ${nowPlaying.releaseName}` : ''}
+              {nowPlaying.releaseName ? `${nowPlaying.releaseName}` : ''}
             </p>
             {(nowPlaying.submissionClient || nowPlaying.mediaPlayer) && (
               <p className="truncate font-mono text-xs text-muted-foreground/70">
@@ -120,9 +122,6 @@ export default function NowPlaying({ className }: NowPlayingProps) {
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <p className="text-base font-medium text-muted-foreground">
               No track is currently playing
-            </p>
-            <p className="text-xs text-muted-foreground/70">
-              Waiting for incoming ListenBrainz playing_now events
             </p>
           </div>
         )}

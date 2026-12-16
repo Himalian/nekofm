@@ -1,5 +1,6 @@
-import { existsSync, statSync } from 'node:fs';
-import { join, normalize, resolve } from 'node:path';
+import { resolve } from 'node:path';
+import { Hono } from 'hono';
+import { serveStatic } from 'hono/bun';
 import app from './index';
 import { SqliteKvStore } from './services/sqliteKv';
 
@@ -19,83 +20,78 @@ const serverEnv: Record<string, unknown> = {
   ...(sqliteKv ? { NEKOFM_KV: sqliteKv } : {}),
 };
 
-/**
- * Resolves a safe file path inside staticDir, preventing path traversal outside dist/client.
- */
-function resolveStaticAsset(pathname: string): string | null {
-  const decoded = decodeURIComponent(pathname);
-  const relative = normalize(decoded).replace(/^(\.\.(\/|\\|$))+/, '').replace(/^\/+/, '');
-  if (!relative) {
-    return null;
-  }
+const serverApp = new Hono<{ Bindings: CloudflareBindings }>();
 
-  const candidate = resolve(staticDir, relative);
-  if (!candidate.startsWith(`${staticDir}/`) && candidate !== staticDir) {
-    return null;
-  }
+// Health check endpoint for Docker and reverse proxy probes
+serverApp.get('/healthz', (c) =>
+  c.json({
+    status: 'ok',
+    runtime: 'bun',
+    storage: sqliteKv ? 'sqlite' : 'memory',
+  })
+);
 
-  if (existsSync(candidate) && statSync(candidate).isFile()) {
-    return candidate;
+// Request timing middleware for ListenBrainz ingestion endpoints
+serverApp.use('/api/listenbrainz/*', async (c, next) => {
+  const startedAt = Date.now();
+  await next();
+  console.log('[http:listenbrainz]', {
+    method: c.req.method,
+    path: c.req.path,
+    status: c.res.status,
+    elapsedMs: Date.now() - startedAt,
+  });
+});
+
+// Mount shared API router and prevent unmatched /api/* paths from falling through to the SPA
+serverApp.route('/', app);
+serverApp.all('/api', (c) => c.text('Not Found', 404));
+serverApp.all('/api/*', (c) => c.text('Not Found', 404));
+
+// Restrict non-API routes to read-only methods
+serverApp.use('*', async (c, next) => {
+  if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+    return c.text('Method Not Allowed', 405);
   }
-  return null;
-}
+  await next();
+});
+
+// Serve built static assets from dist/client
+serverApp.get(
+  '*',
+  serveStatic({
+    root: staticDir,
+    onFound: (filePath, c) => {
+      if (c.req.path.startsWith('/assets/')) {
+        c.header('Cache-Control', 'public, max-age=31536000, immutable');
+      } else if (filePath.endsWith('/index.html') || filePath.endsWith('\\index.html')) {
+        c.header('Cache-Control', 'no-cache');
+      }
+    },
+  })
+);
+
+// SPA fallback to index.html for client-side routes
+serverApp.get(
+  '*',
+  serveStatic({
+    root: staticDir,
+    path: 'index.html',
+    onFound: (_filePath, c) => {
+      c.header('Cache-Control', 'no-cache');
+    },
+  })
+);
+
+// Return 503 if the client SPA bundle has not been built yet
+serverApp.get('*', (c) =>
+  c.text('Client bundle not found. Run `bun run build:client` first.', 503)
+);
 
 const server = Bun.serve({
   hostname,
   port: Number.isFinite(port) && port > 0 ? port : 3000,
-  async fetch(req) {
-    const url = new URL(req.url);
-
-    if (url.pathname === '/healthz') {
-      return Response.json({
-        status: 'ok',
-        runtime: 'bun',
-        storage: sqliteKv ? 'sqlite' : 'memory',
-      });
-    }
-
-    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
-      if (url.pathname.startsWith('/api/listenbrainz/')) {
-        const startedAt = Date.now();
-        const res = await app.fetch(req, serverEnv);
-        console.log('[http:listenbrainz]', {
-          method: req.method,
-          path: url.pathname,
-          status: res.status,
-          elapsedMs: Date.now() - startedAt,
-        });
-        return res;
-      }
-      return app.fetch(req, serverEnv);
-    }
-
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      return new Response('Method Not Allowed', { status: 405 });
-    }
-
-    const assetPath = resolveStaticAsset(url.pathname);
-    if (assetPath) {
-      const headers = new Headers();
-      if (url.pathname.startsWith('/assets/')) {
-        headers.set('Cache-Control', 'public, max-age=31536000, immutable');
-      }
-      return new Response(Bun.file(assetPath), { headers });
-    }
-
-    const indexPath = join(staticDir, 'index.html');
-    if (existsSync(indexPath)) {
-      return new Response(Bun.file(indexPath), {
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-cache',
-        },
-      });
-    }
-
-    return new Response('Client bundle not found. Run `bun run build:client` first.', {
-      status: 503,
-    });
-  },
+  fetch: (req) => serverApp.fetch(req, serverEnv),
 });
 
 const pruneTimer = sqliteKv

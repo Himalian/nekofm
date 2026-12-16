@@ -1,5 +1,14 @@
 services:
   nekofm:
+    develop:
+      watch:
+        - action: rebuild
+          path: .
+          ignore:
+            - node_modules/
+            - dist/
+            - .git/
+            - data/
     build:
       context: .
       dockerfile: Dockerfile
@@ -8,6 +17,7 @@ services:
     mem_limit: 256m
     ports:
       - "${BIND_HOST:-127.0.0.1}:${HOST_PORT:-3000}:3000"
+      - 5173:3000
     environment:
       PORT: "3000"
       HOST: "0.0.0.0"

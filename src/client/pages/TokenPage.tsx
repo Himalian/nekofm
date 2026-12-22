@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AudioLines, Check, RadioTower, RotateCcw } from 'lucide-react';
+import { AudioLines, RadioTower, RotateCcw } from 'lucide-react';
 import {
   disconnectLastFm,
   fetchApiToken,
@@ -9,6 +9,11 @@ import {
   updateApiToken,
   type LastFmStatus,
 } from '../services/api';
+import CopyableInput, {
+  COPIED_INPUT_CLASS,
+  CopiedOverlay,
+  clearInputSelection,
+} from '../components/CopyableInput';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from 'cn';
@@ -27,39 +32,20 @@ function getInitialLastFmCallbackError(): string | null {
     : 'Failed to connect Last.fm account. Please try again.';
 }
 
-function CopiedOverlay({ visible }: { visible: boolean }) {
-  return (
-    <div
-      aria-hidden={!visible}
-      className={cn(
-        'pointer-events-none absolute inset-0 flex items-center gap-1.5 px-2.5 font-mono text-[13px] font-semibold text-emerald-950 transition-opacity',
-        visible ? 'opacity-100' : 'opacity-0'
-      )}
-    >
-      <Check className="size-3.5 shrink-0" aria-hidden="true" />
-      <span>Copied</span>
-    </div>
-  );
-}
-
 export default function TokenPage() {
   const [token, setToken] = useState('');
   const [draftToken, setDraftToken] = useState('');
   const [isEditing, setIsEditing] = useState(false);
   const [isTokenCopied, setIsTokenCopied] = useState(false);
-  const [isEndpointCopied, setIsEndpointCopied] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(getInitialLastFmCallbackError);
   const [lastFmStatus, setLastFmStatus] = useState<LastFmStatus | null>(null);
   const [lastFmBusy, setLastFmBusy] = useState(false);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const endpointInputRef = useRef<HTMLInputElement | null>(null);
   const enteredEditAtRef = useRef<number>(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const endpointCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tokenSelectRafRef = useRef<number | null>(null);
-  const endpointSelectRafRef = useRef<number | null>(null);
 
   useEffect(() => {
     fetchApiToken().then((loaded) => {
@@ -87,9 +73,7 @@ export default function TokenPage() {
 
     return () => {
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      if (endpointCopyTimerRef.current) clearTimeout(endpointCopyTimerRef.current);
       if (tokenSelectRafRef.current !== null) cancelAnimationFrame(tokenSelectRafRef.current);
-      if (endpointSelectRafRef.current !== null) cancelAnimationFrame(endpointSelectRafRef.current);
     };
   }, []);
 
@@ -114,15 +98,6 @@ export default function TokenPage() {
       }, 1600);
     } catch {
       showError('Failed to copy token to clipboard');
-    }
-  };
-
-  const clearInputSelection = (input: HTMLInputElement | null) => {
-    if (!input) return;
-    input.setSelectionRange(0, 0);
-    input.blur();
-    if (typeof window !== 'undefined') {
-      window.getSelection()?.removeAllRanges();
     }
   };
 
@@ -255,50 +230,6 @@ export default function TokenPage() {
       ? `${window.location.origin}/api/listenbrainz/`
       : '/api/listenbrainz/1/submit-listens';
 
-  const copiedInputClass =
-    'border-emerald-400 bg-emerald-400 text-transparent caret-transparent select-none selection:bg-transparent selection:text-transparent dark:bg-emerald-400';
-
-  const clearEndpointCopiedState = () => {
-    if (endpointCopyTimerRef.current) clearTimeout(endpointCopyTimerRef.current);
-    setIsEndpointCopied(false);
-  };
-
-  const handleCopyEndpoint = async () => {
-    if (!endpointUrl) return;
-    try {
-      await navigator.clipboard.writeText(endpointUrl);
-      clearEndpointCopiedState();
-      setIsEndpointCopied(true);
-      endpointCopyTimerRef.current = setTimeout(() => {
-        setIsEndpointCopied(false);
-      }, 1600);
-    } catch {
-      showError('Failed to copy endpoint to clipboard');
-    }
-  };
-
-  const handleEndpointClick = (e: React.MouseEvent<HTMLInputElement>) => {
-    if (e.detail > 1) return;
-    clearEndpointCopiedState();
-    if (endpointSelectRafRef.current !== null) {
-      cancelAnimationFrame(endpointSelectRafRef.current);
-    }
-    endpointSelectRafRef.current = requestAnimationFrame(() => {
-      endpointSelectRafRef.current = null;
-      endpointInputRef.current?.focus();
-      endpointInputRef.current?.select();
-    });
-  };
-
-  const handleEndpointDoubleClick = () => {
-    if (endpointSelectRafRef.current !== null) {
-      cancelAnimationFrame(endpointSelectRafRef.current);
-      endpointSelectRafRef.current = null;
-    }
-    clearInputSelection(endpointInputRef.current);
-    void handleCopyEndpoint();
-  };
-
   return (
     <div className="flex flex-col gap-8">
       {errorMessage && (
@@ -348,7 +279,7 @@ export default function TokenPage() {
                 className={cn(
                   'h-9 w-full font-mono text-[13px] transition-colors',
                   isTokenCopied
-                    ? copiedInputClass
+                    ? COPIED_INPUT_CLASS
                     : isEditing
                       ? 'cursor-text border-ring bg-card text-foreground'
                       : 'cursor-text bg-card text-foreground'
@@ -377,23 +308,11 @@ export default function TokenPage() {
           >
             ListenBrainz Compatible Endpoint
           </label>
-          <div className="relative w-full">
-            <Input
-              ref={endpointInputRef}
-              id="listenbrainz-endpoint-input"
-              type="text"
-              readOnly
-              value={endpointUrl}
-              onClick={handleEndpointClick}
-              onDoubleClick={handleEndpointDoubleClick}
-              title="Double-click to copy"
-              className={cn(
-                'h-9 w-full font-mono text-[13px] transition-colors',
-                isEndpointCopied ? copiedInputClass : 'cursor-text bg-card text-foreground'
-              )}
-            />
-            <CopiedOverlay visible={isEndpointCopied} />
-          </div>
+          <CopyableInput
+            id="listenbrainz-endpoint-input"
+            value={endpointUrl}
+            onCopyError={() => showError('Failed to copy endpoint to clipboard')}
+          />
         </div>
       </section>
 

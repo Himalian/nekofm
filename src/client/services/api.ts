@@ -1,3 +1,4 @@
+import type { ListenBrainz } from '../../types/listenbrainz';
 import type { NowPlayingTrack, ScrobbleRule, ScrobbleHistoryItem } from '../../types/scrobble_schema';
 
 export async function fetchNowPlaying(): Promise<NowPlayingTrack | null> {
@@ -108,4 +109,37 @@ export async function disconnectLastFm(): Promise<void> {
   if (!res.ok) {
     throw new Error('Failed to disconnect Last.fm');
   }
+}
+
+export interface MetadataFixTestInput {
+  track_name: string;
+  artist_name: string;
+  release_name?: string;
+}
+
+export interface MetadataFixTestResponse {
+  input: ListenBrainz.TrackMetadata;
+  output: ListenBrainz.TrackMetadata;
+  modified: boolean;
+  source: string;
+  fromCache: boolean;
+  shouldRetryAsync: boolean;
+  elapsedMs: number;
+}
+
+export async function testMetadataFix(
+  payload: MetadataFixTestInput
+): Promise<MetadataFixTestResponse> {
+  const res = await fetch('/api/metadata-fix/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<MetadataFixTestResponse> & {
+    error?: string;
+  };
+  if (!res.ok || !data.output || !data.input) {
+    throw new Error(data.error ?? 'Failed to process metadata');
+  }
+  return data as MetadataFixTestResponse;
 }

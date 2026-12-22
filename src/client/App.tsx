@@ -10,7 +10,7 @@ type TabType = 'status' | 'settings' | 'rules';
 const navItems = [
   { id: 'status' as TabType, label: 'Status', icon: Activity },
   { id: 'settings' as TabType, label: 'Settings', icon: KeyRound },
-  // { id: 'rules' as TabType, label: 'Rules', icon: SlidersHorizontal },
+  { id: 'rules' as TabType, label: 'Rules', icon: SlidersHorizontal },
 ];
 
 function getInitialTab(): TabType {
@@ -18,7 +18,10 @@ function getInitialTab(): TabType {
     return 'status';
   }
   const tab = new URLSearchParams(window.location.search).get('tab');
-  return tab === 'settings' ? 'settings' : 'status';
+  if (tab === 'settings' || tab === 'rules') {
+    return tab;
+  }
+  return 'status';
 }
 
 export default function App() {

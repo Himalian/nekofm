@@ -126,7 +126,7 @@ export default function CopyableInput({
         onDoubleClick={handleDoubleClick}
         title={title}
         className={cn(
-          'h-9 w-full font-mono text-[13px] transition-colors',
+          'h-9 w-full text-[13px] transition-colors',
           isCopied ? COPIED_INPUT_CLASS : 'cursor-text bg-card text-foreground',
           className
         )}

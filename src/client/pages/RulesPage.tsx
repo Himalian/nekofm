@@ -54,6 +54,9 @@ export default function RulesPage() {
 				...(trimmedRelease ? { release_name: trimmedRelease } : {}),
 			});
 			setResult(response);
+			if (response.shouldRetryAsync && response.source === 'none') {
+				showError('Query timed out or upstream lookup failed. Please try again.');
+			}
 		} catch (error) {
 			showError(error instanceof Error ? error.message : 'Failed to process metadata');
 		} finally {
@@ -131,6 +134,7 @@ export default function RulesPage() {
 
 	return (
 		<div>
+		<h2 className='text-2xl mb-2'>Test Rules</h2>
 			<Table>
 				<TableHeader>
 					<TableHead>Object</TableHead>
@@ -155,6 +159,7 @@ export default function RulesPage() {
 								id={field.outputId}
 								onKeyDown={e => handleTabKeyDown(e, field.outputId)}
 								onError={() => showError(field.copyErrorMessage)}
+								className='font-normal'
 							/></TableCell>
 					</TableRow>)}
 				</TableBody>
@@ -162,9 +167,18 @@ export default function RulesPage() {
 
 			<form onSubmit={handleSubmit}>
 				<div className='flex flex-row gap-x-5 my-5'>
-					<Button type='submit' ><Play /><p>Query</p></Button>
+					<Button type='submit' disabled={processing} aria-busy={processing}>
+						{processing ? <Loader2 className='animate-spin' aria-hidden='true' /> : <Play aria-hidden='true' />}
+						<p>{processing ? 'Querying...' : 'Query'}</p>
+					</Button>
 					<Button type='button' onClick={handleReset}><RotateCcw /> <p>Reset</p></Button>
-				</div></form>
+				</div>
+			</form>
+			{errorMessage && (
+				<p role='alert' className='text-sm text-destructive'>
+					{errorMessage}
+				</p>
+			)}
 		</div>
 	);
 }
